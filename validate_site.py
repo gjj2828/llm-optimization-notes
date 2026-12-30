@@ -51,6 +51,13 @@ def main():
     assert (DIST / "index.html").resolve() in pages, "Missing homepage"
     assert len(pages) == len(sources) + 1, "Source/page count mismatch"
     index = pages[(DIST / "index.html").resolve()]
+    # Keep the homepage sidebar in the same order as the article cards.
+    homepage = (DIST / "index.html").read_text(encoding="utf-8")
+    nav = re.search(r'<nav aria-label="目录">(.*?)</nav>', homepage, re.S)
+    assert nav, "Missing homepage directory"
+    directory = re.findall(r'href="#([^"]+)"', nav.group(1))
+    entries = re.findall(r'<article class="entry" id="([^"]+)"', homepage)
+    assert directory == ["map", "calculator", "catalog"] + entries, "Homepage directory does not match article order"
     for source in sources:
         page_path = (DIST / f"{source.stem}.html").resolve()
         assert page_path in pages, f"Missing article: {source.name}"
