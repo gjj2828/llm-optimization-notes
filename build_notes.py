@@ -13,7 +13,7 @@ index_css='''
 .readmore{display:inline-flex;align-items:center;gap:6px;padding:8px 13px;background:var(--soft);border:1px solid var(--accent);border-radius:7px;font-weight:700;text-decoration:none;color:var(--accent);font-size:.9rem;margin:4px 0 1px}.entry h3 a{color:var(--ink);text-decoration:none}.entry h3 a:hover{text-decoration:underline}.compact-mode .readmore{margin-top:10px}.entry .memory{margin:12px 0}
 '''
 index=base.replace('</style>',index_css+'</style>')
-index=index.replace('16 个词条</span>','16 个词条 · 点击详细讲解</span>').replace('忘记某个缩写时，不必重读整篇论文。','忘记某个缩写时，先在首页速查，需要深入时点击「详细讲解」，阅读独立图文教程。')
+index=re.sub(r'(<span id="count" aria-live="polite">)\d+ 个词条</span>',lambda m: f'{m.group(1)}{len(entries)} 个词条 · 点击详细讲解</span>',index).replace('忘记某个缩写时，不必重读整篇论文。','忘记某个缩写时，先在首页速查，需要深入时点击「详细讲解」，阅读独立图文教程。')
 for id,cat,n,cn,en in entries:
  old=f'<h3>{n} <span>{cn}</span></h3>'
  new=f'<h3><a href="{id}.html">{n} <span>{cn}</span></a></h3>'

@@ -182,4 +182,101 @@ for i,(a,b,c) in enumerate(labels):
  if i>0:o.line(379,y+21,459,y+21,True,TEAL)
  else:o.text(421,y+27,'独立',15,MUT)
 o.text(380,349,'同一物理卡可能在不同计算阶段属于不同逻辑并行组',16,MUT);o.done()
+
+# MiniMax MSA: a score-only branch, group-specific historical block masks.
+o=SVG('msa-branches','MSA：先选历史块，再按组执行主注意力',310)
+o.box(25,60,130,62,['当前 token','隐藏状态'],GREY)
+o.box(202,57,145,68,['轻量 Index','每组一条 Q'],BLUE)
+o.box(397,57,145,68,['Max + Top-K','每组不同块'],GOLD)
+o.box(202,175,145,68,['主 GQA','各组独立 K/V'],GREEN)
+o.box(397,175,145,68,['块内 softmax','只读所选历史'],GREEN)
+o.box(602,175,130,68,['各头输出','拼接投影'],BLUE)
+o.line(155,91,202,91);o.line(347,91,397,91);o.path('M90 122 V209 H202');o.line(347,209,397,209);o.line(542,209,602,209);o.line(470,125,470,175)
+o.text(470,151,'块 ID',14,ORANGE,True)
+o.text(380,282,'索引器只提供选择集合，不替代主注意力权重。',16,MUT)
+o.done()
+
+o=SVG('msa-selection','每个 GQA 组独立选块：保留当前块',286)
+xs=[165+i*106 for i in range(5)]
+for i,x in enumerate(xs):o.text(x+45,70,f'块 {i+1}',17)
+for label,y,scores,chosen in [('组 A',89,[.6,4,.4,2.1,1],{1,3,4}),('组 B',166,[3.2,.5,2.9,.7,1],{0,2,4})]:
+ o.text(55,y+31,label,18,INK,True)
+ for i,x in enumerate(xs):
+  o.box(x,y,90,60,[str(scores[i]),'必选' if i==4 else '✓' if i in chosen else '未选'],GREEN if i in chosen else GREY)
+o.text(380,260,'两组共享同一序列范围，但不同 KV head 可读取不同旧块。',16,MUT)
+o.done()
+
+o=SVG('msa2-layout','从 MSA 到 MSA2：减少 KV 的存储和重复读取',330)
+o.text(178,65,'MSA：4 个 KV head',18,INK,True);o.text(565,65,'MSA2：1 个共享向量',18,INK,True)
+for i in range(4):
+ y=83+i*39
+ o.box(45,y,120,32,f'K{i+1} · 128',BLUE); o.box(170,y,120,32,f'V{i+1} · 128',GOLD)
+o.text(168,251,'合计 1,024 元素',18,INK,True)
+o.line(302,155,384,155)
+o.block(410,115,74,52,'64',BLUE);o.block(484,115,222,52,'192',GREEN)
+o.text(447,100,'RoPE',15,BBLUE,True);o.text(595,100,'非旋转',15,TEAL,True)
+o.path('M410 180 H706',False,BBLUE);o.text(558,202,'K 使用 256 维',16,BBLUE,True)
+o.path('M484 215 H706',False,TEAL);o.text(595,239,'V 使用 192 维',16,TEAL,True)
+o.text(558,264,'只存 256 元素',18,INK,True)
+o.text(380,307,'同精度主 KV 占用变为 1/4；128 个 query head 共用。',17,MUT)
+o.done()
+
+o=SVG('msa2-index','MSA2：池化索引键，而非主 KV',326)
+for i in range(16):
+ x=42+i*43
+ o.block(x,68,36,39,str(i+1),[BLUE,GREEN,GOLD,GREY][i//4])
+for i in range(4):
+ x=42+i*172
+ o.path(f'M{x+82} 107 V130')
+ o.box(x+21,137,111,44,f'Pool {i+1}',[BLUE,GREEN,GOLD,GREY][i])
+ o.path(f'M{x+76} 181 V202 H380',False)
+o.box(230,209,300,52,['16 个索引 head × 4 个池化键','取最大 logit → 块分数'],GOLD)
+o.text(380,296,'主 KV 仍逐 token 保存；每块 16 token = 4 KiB（FP8）。',16,MUT)
+o.done()
+
+o=SVG('msa2-lookahead','第 n 层索引提前使用 n−2 层的状态',305)
+o.box(24,67,180,68,['Layer n−2','Attention 后残差'],BLUE)
+o.box(291,67,180,68,['Layer n−1','正常计算'],BLUE)
+o.box(558,67,176,68,['Layer n','主 Attention'],GREEN)
+o.line(204,101,291,101);o.line(471,101,558,101)
+o.box(24,193,180,58,['目标 n 的索引','独立参数'],GOLD)
+o.box(291,193,180,58,['选定块 + 预取','与中间层重叠'],GOLD)
+o.line(114,135,114,193);o.line(204,222,291,222);o.path('M471 222 H646 V135')
+o.text(380,284,'使用训练定义的真正选块结果，而非拷贝上一层 Top-K。',16,MUT)
+o.done()
+
+# MFlashKV: storage hierarchy, timing and global cache pool.
+o=SVG('mflashkv-tier','MFlashKV：HBM 与 SSD 分工',300)
+o.box(20,65,210,75,['GPU HBM','压缩 index + 热 KV'],GREEN)
+o.box(275,65,210,75,['GPU I/O engine','批量异步请求'],BLUE)
+o.box(530,65,210,75,['NVMe SSD 池','完整历史 KV'],GOLD)
+o.line(230,103,275,103);o.line(485,103,530,103)
+o.path('M635 140 V178 H125 V140',True,TEAL)
+o.text(380,169,'缺失的 4 KiB 块',15,TEAL,True)
+o.box(20,211,210,52,['Attention','从 HBM 读块'],BLUE)
+o.line(125,178,125,211)
+o.text(495,228,'SSD 容量大，GPU 热缓存低延迟',17,MUT)
+o.text(495,253,'调度器提前发起读取，而非逐层同步等待',15,MUT)
+o.done()
+
+o=SVG('mflashkv-timeline','每层选择与读取的时间预算（示意）',300)
+o.text(55,80,'主计算',16,INK,True);o.text(55,146,'索引',16,INK,True);o.text(55,212,'SSD I/O',16,INK,True)
+o.box(120,53,205,48,'n−2 MoE',BLUE);o.box(325,53,270,48,'n−1 全层计算',BLUE);o.box(595,53,135,48,'n Attention',GREEN)
+o.box(120,119,175,48,'选择 + 查缓存',GOLD)
+o.box(325,185,224,48,'提交、异步读、完成',GOLD)
+o.path('M295 143 H316 V209 H325',True)
+o.path('M549 209 H582 V77 H595',True)
+o.line(120,251,730,251,True);o.text(380,278,'时间 → 需要在 n 层消费 KV 前准备好。',16,MUT)
+o.done()
+
+o=SVG('mflashkv-pool','共享 HBM 热缓存池：缺失块才访问 SSD',300)
+o.box(25,60,188,60,['请求 A · Layer 6','选块 4 / 8'],BLUE)
+o.box(286,60,188,60,['请求 B · Layer 6','选块 2 / 7'],BLUE)
+o.box(547,60,188,60,['请求 A · Layer 7','选块 3 / 9'],BLUE)
+for x in (119,380,641):o.path(f'M{x} 120 V151 H380',False)
+o.line(380,151,380,177)
+o.box(26,177,708,73,['同一 GPU 的共享 LRU 池','命中 → 热端；缺失 → 取冷槽并读 4 KiB'],GREEN)
+o.text(380,279,'缓存空间可跨层与请求分配，KV 本身仍按真实层与序列区分。',16,MUT)
+o.done()
+
 print('SVG diagrams:',len(list(D.glob('*.svg'))))
