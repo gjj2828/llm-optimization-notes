@@ -81,8 +81,8 @@ BF16 时，每 token 每层理想 payload：</p>
 <h2 id="section-6">六、MLA 与 DSA、CSA2 的关系</h2>
 <ul>
 <li>MLA：每个 KV 条目存得更小，依然可以做全历史 attention。</li>
-<li><a href="dsa.html">DSA</a>：在 MLA 之上增加轻量 indexer，只精算
-Top-K 的历史位置；缓存还需保留全部可选 latent。</li>
+<li><a href="dsa.html">DSA</a>：在 MLA 之上增加轻量 indexer，只精算 Top-K
+的历史位置；缓存还需保留全部可选 latent。</li>
 <li><a href="csa.html">CSA</a>：压缩的是历史 token
 数量；与向量维度压缩属于不同轴。</li>
 <li><a href="csa2.html">CSA2</a>：额外跨层共享全局主 KV 和索引；其具体单

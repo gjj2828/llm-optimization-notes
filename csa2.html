@@ -100,7 +100,8 @@ O_t=Attention(Q_t,K_{1:t},V_{1:t})
 </ul>
 <p>可以用下面的结构理解：</p>
 <figure>
-<img src="diagrams/csa2-flow.svg" alt="CSA2 全局与局部注意力的双路径" />
+<img src="diagrams/csa2-flow.svg"
+alt="CSA2 全局与局部注意力的双路径" />
 <figcaption aria-hidden="true">CSA2
 全局与局部注意力的双路径</figcaption>
 </figure>
@@ -123,7 +124,8 @@ Token 做完整 Attention。</p>
 <p>原始序列为 T1、T2、…、T8。</p>
 <p>假设压缩比例为 2，那么可以理解为每两个 Token 合并成一个 KV 条目：</p>
 <figure>
-<img src="diagrams/compress2.svg" alt="每两条历史 KV 压缩成一个主 KV" />
+<img src="diagrams/compress2.svg"
+alt="每两条历史 KV 压缩成一个主 KV" />
 <figcaption aria-hidden="true">每两条历史 KV 压缩成一个主
 KV</figcaption>
 </figure>
@@ -254,7 +256,8 @@ CSA，究竟改进了什么？</h2>
 <p>例如，假设
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mo>=</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">m=2</annotation></semantics></math>，可以抽象成：</p>
 <figure>
-<img src="diagrams/overlap.svg" alt="CSA 相邻压缩条目输入重叠" />
+<img src="diagrams/overlap.svg"
+alt="CSA 相邻压缩条目输入重叠" />
 <figcaption aria-hidden="true">CSA 相邻压缩条目输入重叠</figcaption>
 </figure>
 <p>可以看到，C1 和 C2 都使用了 T3、T4。</p>
@@ -274,7 +277,8 @@ CSA，究竟改进了什么？</h2>
 <p><strong>直接通过主 KV 投影得到索引器 K。</strong></p>
 <p>可以理解为：</p>
 <figure>
-<img src="diagrams/csa2-projection.svg" alt="主 KV 投影出索引器 K" />
+<img src="diagrams/csa2-projection.svg"
+alt="主 KV 投影出索引器 K" />
 <figcaption aria-hidden="true">主 KV 投影出索引器 K</figcaption>
 </figure>
 <p>这样不需要再为索引器 K 设计一条独立的压缩路径。</p>
@@ -292,7 +296,8 @@ Cache 共享</h2>
 <p>传统 Transformer 中，各层通常需要维护自己的 KV Cache。</p>
 <p>例如，一个 40 层模型：</p>
 <figure>
-<img src="diagrams/csa2-sharing.svg" alt="独立全局 KV 与跨层共享示意" />
+<img src="diagrams/csa2-sharing.svg"
+alt="独立全局 KV 与跨层共享示意" />
 <figcaption aria-hidden="true">独立全局 KV 与跨层共享示意</figcaption>
 </figure>
 <p>即使各层 KV 的结构相似，它们也不能直接当成同一份数据使用。</p>
@@ -350,7 +355,8 @@ alt="Reindex 模式共享 KV 和重新索引" />
 <p>它不再执行 Indexer，也不需要重新计算索引器 Q。</p>
 <p>结构：</p>
 <figure>
-<img src="diagrams/csa2-reuse.svg" alt="Reuse 模式直接复用历史选择" />
+<img src="diagrams/csa2-reuse.svg"
+alt="Reuse 模式直接复用历史选择" />
 <figcaption aria-hidden="true">Reuse 模式直接复用历史选择</figcaption>
 </figure>
 <p>不过注意：</p>
