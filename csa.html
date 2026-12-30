@@ -14,6 +14,15 @@ alt="CSA 与 HCA：压缩相同历史，选择路径不同" />
 HCA：压缩相同历史，选择路径不同</figcaption>
 </figure>
 <h2 id="section-2">二、历史序列压缩具体是什么？</h2>
+<p>本文的压缩发生在序列轴：若隐状态输入为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>D</mi></mrow><annotation encoding="application/x-tex">L\times D</annotation></semantics></math>、每条压缩主
+KV 的表示维度为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub><annotation encoding="application/x-tex">d_{KV}</annotation></semantics></math>，则压缩器输出逻辑形状约
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mi>/</mi><mi>m</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>×</mo><msub><mi>d</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub></mrow><annotation encoding="application/x-tex">(L/m)\times d_{KV}</annotation></semantics></math>。<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>D</mi><annotation encoding="application/x-tex">D</annotation></semantics></math>
+为 hidden
+size，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub><annotation encoding="application/x-tex">d_{KV}</annotation></semantics></math>
+为压缩条目维度，二者不必相等。压缩器不仅改变
+shape，还学习如何从一组相邻位置的隐状态聚合信息。</p>
 <p>假设原始可见历史长度
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>，压缩倍率
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>，主
@@ -30,6 +39,19 @@ token 文本拼起来，也不是可无损逐字恢复的压缩档案。</p>
 <p>对当前 query，索引器评估可见压缩位置，再选相关条目：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>C</mi><mo>=</mo><mrow><mi mathvariant="normal">C</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">m</mi><mi mathvariant="normal">p</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">s</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>H</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="1.0em"></mspace><msub><mi>𝒮</mi><mi>t</mi></msub><mo>=</mo><mo>TopK</mo><mrow><mo stretchy="true" form="prefix">(</mo><mrow><mi mathvariant="normal">I</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">x</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>q</mi><mi>t</mi></msub><mo>,</mo><mi>C</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">C=\mathrm{Compress}(H),\quad \mathcal S_t=\operatorname{TopK}(\mathrm{Index}(q_t,C))</annotation></semantics></math></p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>O</mi><mi>t</mi></msub><mo>=</mo><mrow><mi mathvariant="normal">A</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">n</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>q</mi><mi>t</mi></msub><mo>,</mo><mrow><mo stretchy="true" form="prefix">[</mo><msub><mi>C</mi><msub><mi>𝒮</mi><mi>t</mi></msub></msub><mo>;</mo><mi>K</mi><msub><mi>V</mi><mrow><mi>S</mi><mi>W</mi><mi>A</mi></mrow></msub><mo stretchy="true" form="postfix">]</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O_t=\mathrm{Attention}\left(q_t,[C_{\mathcal S_t};KV_{SWA}]\right)</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>H</mi><annotation encoding="application/x-tex">H</annotation></semantics></math>
+表示历史隐状态矩阵，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>C</mi><annotation encoding="application/x-tex">C</annotation></semantics></math>
+为压缩条目矩阵，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+为当前 query
+位置，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>q</mi><mi>t</mi></msub><annotation encoding="application/x-tex">q_t</annotation></semantics></math>
+为主查询（索引查询从该位置另行构造），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>𝒮</mi><mi>t</mi></msub><annotation encoding="application/x-tex">\mathcal S_t</annotation></semantics></math>
+为选出的压缩条目 ID
+集合，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>C</mi><msub><mi>𝒮</mi><mi>t</mi></msub></msub><annotation encoding="application/x-tex">C_{\mathcal S_t}</annotation></semantics></math>
+为从 C 中 gather
+出的主条目，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi><msub><mi>V</mi><mrow><mi>S</mi><mi>W</mi><mi>A</mi></mrow></msub></mrow><annotation encoding="application/x-tex">KV_{SWA}</annotation></semantics></math>
+为局部窗口缓存。分号表示沿历史条目轴拼接，不是把特征维度拼合。若选 k
+个全局条目、局部 W 个可见 token，单 head 的主分数形状为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>k</mi><mo>+</mo><mi>W</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">1\times(k+W)</annotation></semantics></math>，对这两种表示组成的历史集合一起归一化。</p>
 <p>保留近期原始窗口，可以避免压缩掉近期细节，也可以在压缩块尚未完整时保持局部信息可见。</p>
 <p>示例
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>=</mo><mn>131072</mn><mo>,</mo><mi>m</mi><mo>=</mo><mn>4</mn></mrow><annotation encoding="application/x-tex">L=131072,m=4</annotation></semantics></math>；得到约
@@ -75,6 +97,18 @@ checkpoint。</p>
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>N</mi><mi>g</mi></msub><annotation encoding="application/x-tex">N_g</annotation></semantics></math>
 个独立产生全局 KV 的层，单序列全局主 KV 近似：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>M</mi><mrow><mi>g</mi><mi>l</mi><mi>o</mi><mi>b</mi><mi>a</mi><mi>l</mi></mrow></msub><mo>≈</mo><msub><mi>N</mi><mi>g</mi></msub><mfrac><mi>L</mi><mi>m</mi></mfrac><mi>v</mi></mrow><annotation encoding="application/x-tex">M_{global}\approx N_g\frac{L}{m}v</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>
+是原始 token
+数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>
+是压缩比，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>v</mi><annotation encoding="application/x-tex">v</annotation></semantics></math>
+是每个压缩条目的总字节数（含 K/V
+布局，不是单元素字节数），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>N</mi><mi>g</mi></msub><annotation encoding="application/x-tex">N_g</annotation></semantics></math>
+只统计独立维护全局缓存的层，k 是 Top-K 条目预算，W 是局部窗口 token
+上限。例如
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>=</mo><mn>1024</mn><mo>,</mo><mi>m</mi><mo>=</mo><mn>4</mn><mo>,</mo><msub><mi>N</mi><mi>g</mi></msub><mo>=</mo><mn>10</mn><mo>,</mo><mi>v</mi><mo>=</mo><mn>256</mn></mrow><annotation encoding="application/x-tex">L=1024,m=4,N_g=10,v=256</annotation></semantics></math>
+B，则全局主缓存约
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>10</mn><mo>×</mo><mn>256</mn><mo>×</mo><mn>256</mn><mo>=</mo><mn>655360</mn></mrow><annotation encoding="application/x-tex">10\times256\times256=655360</annotation></semantics></math>
+B，即 640 KiB。</p>
 <p>不含索引键、局部窗口等。CSA 核心 attention 每步至多
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>k</mi><mo>+</mo><mi>W</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(k+W)</annotation></semantics></math>；全域索引器仍至少扫描
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mi>/</mi><mi>m</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(L/m)</annotation></semantics></math>

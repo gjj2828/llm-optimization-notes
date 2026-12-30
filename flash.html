@@ -20,22 +20,88 @@ alt="普通 Attention 与 FlashAttention IO 数据流" />
 数据流</figcaption>
 </figure>
 <h2 id="section-2">二、为什么普通分块看起来做不到？</h2>
+<p>沿用 <a href="mha.html">MHA</a> 的行向量约定：单头 Q/K 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>d</mi></mrow><annotation encoding="application/x-tex">L\times d</annotation></semantics></math>、V
+为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><msub><mi>d</mi><mi>v</mi></msub></mrow><annotation encoding="application/x-tex">L\times d_v</annotation></semantics></math>，分数矩阵
+S 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>L</mi></mrow><annotation encoding="application/x-tex">L\times L</annotation></semantics></math>，其中每项
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>S</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><annotation encoding="application/x-tex">S_{ij}</annotation></semantics></math>
+为 query i 对 key j 的缩放点积。FlashAttention 对 Q/K/V
+行进行分块，算法仍等价于
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mo>=</mo><msub><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">f</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">m</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">x</mi></mrow><mrow><mi>r</mi><mi>o</mi><mi>w</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>S</mi><mo>+</mo><mi>M</mi><mo stretchy="true" form="postfix">)</mo></mrow><mi>V</mi></mrow><annotation encoding="application/x-tex">O=\mathrm{softmax}_{row}(S+M)V</annotation></semantics></math>，M
+是 mask；输出仍为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><msub><mi>d</mi><mi>v</mi></msub></mrow><annotation encoding="application/x-tex">L\times d_v</annotation></semantics></math>。</p>
 <p>矩阵乘法本身可以分块，但 softmax 需要所有 key
 的最大值和分母。如果分块单独 softmax
 再拼起来，就是错误结果。比如两块分数分别为 [2,1] 和
 [10,0]，第一块内部最大是 2，第二块是 10；整体权重必须主要落在 10。</p>
-<p>关键是在线 softmax。对当前 query，维护已处理部分的最大值
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>、归一化分母
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>ℓ</mo><annotation encoding="application/x-tex">\ell</annotation></semantics></math>、加权
-value 累积
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>z</mi><annotation encoding="application/x-tex">z</annotation></semantics></math>。新块分数为
+<p>关键是 <strong>Online Softmax（在线 softmax）</strong>。固定一个
+query，设已处理的历史位置集合为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝒫</mi><annotation encoding="application/x-tex">\mathcal P</annotation></semantics></math>，其中位置
+j 的缩放分数为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>s</mi><mi>j</mi></msub><annotation encoding="application/x-tex">s_j</annotation></semantics></math>、Value
+为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>v</mi><mi>j</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><msub><mi>d</mi><mi>v</mi></msub></msup></mrow><annotation encoding="application/x-tex">v_j\in\mathbb R^{d_v}</annotation></semantics></math>。稳定
+softmax 通常减去最大分数，避免 exp 溢出，因此定义三份状态：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mo>=</mo><munder><mo>max</mo><mrow><mi>j</mi><mo>∈</mo><mi>𝒫</mi></mrow></munder><msub><mi>s</mi><mi>j</mi></msub><mo>,</mo><mspace width="1.0em"></mspace><mo>ℓ</mo><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>∈</mo><mi>𝒫</mi></mrow></munder><msup><mi>e</mi><mrow><msub><mi>s</mi><mi>j</mi></msub><mo>−</mo><mi>m</mi></mrow></msup><mo>,</mo><mspace width="1.0em"></mspace><mi>z</mi><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>∈</mo><mi>𝒫</mi></mrow></munder><msup><mi>e</mi><mrow><msub><mi>s</mi><mi>j</mi></msub><mo>−</mo><mi>m</mi></mrow></msup><msub><mi>v</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">m=\max_{j\in\mathcal P}s_j,\quad \ell=\sum_{j\in\mathcal P}e^{s_j-m},\quad z=\sum_{j\in\mathcal P}e^{s_j-m}v_j</annotation></semantics></math></p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>符号</th>
+<th>形状、含义</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math></td>
+<td>标量，已处理分数的最大值</td>
+</tr>
+<tr class="even">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>ℓ</mo><annotation encoding="application/x-tex">\ell</annotation></semantics></math>（小写
+ell）</td>
+<td>标量，减去 m 后指数的和（softmax 分母）</td>
+</tr>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>z</mi><annotation encoding="application/x-tex">z</annotation></semantics></math></td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>v</mi></msub><annotation encoding="application/x-tex">d_v</annotation></semantics></math>
+维向量，尚未除以分母的加权 value 累积</td>
+</tr>
+<tr class="even">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mi>′</mi><mo>,</mo><mo>ℓ</mo><mi>′</mi><mo>,</mo><mi>z</mi><mi>′</mi></mrow><annotation encoding="application/x-tex">m&#39;,\ell&#39;,z&#39;</annotation></semantics></math></td>
+<td>加入新块后的对应状态</td>
+</tr>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>o</mi><annotation encoding="application/x-tex">o</annotation></semantics></math></td>
+<td>最终
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>v</mi></msub><annotation encoding="application/x-tex">d_v</annotation></semantics></math>
+维输出，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>z</mi><mi>/</mi><mo>ℓ</mo></mrow><annotation encoding="application/x-tex">z/\ell</annotation></semantics></math></td>
+</tr>
+</tbody>
+</table></div>
+<p>初始化为空状态
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mo>=</mo><mi>−</mi><mi>∞</mi><mo>,</mo><mo>ℓ</mo><mo>=</mo><mn>0</mn><mo>,</mo><mi>z</mi><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">m=-\infty,\ell=0,z=0</annotation></semantics></math>；实际首次处理含可见位置的块时直接初始化，完全遮蔽的块可以跳过。新块分数为
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>s</mi><mi>j</mi></msub><annotation encoding="application/x-tex">s_j</annotation></semantics></math>：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mi>′</mi><mo>=</mo><mo>max</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>m</mi><mo>,</mo><munder><mo>max</mo><mi>j</mi></munder><msub><mi>s</mi><mi>j</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">m&#39;=\max(m,\max_j s_j)</annotation></semantics></math>
 <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>ℓ</mo><mi>′</mi><mo>=</mo><msup><mi>e</mi><mrow><mi>m</mi><mo>−</mo><mi>m</mi><mi>′</mi></mrow></msup><mo>ℓ</mo><mo>+</mo><munder><mo>∑</mo><mi>j</mi></munder><msup><mi>e</mi><mrow><msub><mi>s</mi><mi>j</mi></msub><mo>−</mo><mi>m</mi><mi>′</mi></mrow></msup></mrow><annotation encoding="application/x-tex">\ell&#39;=e^{m-m&#39;}\ell+\sum_j e^{s_j-m&#39;}</annotation></semantics></math>
 <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>z</mi><mi>′</mi><mo>=</mo><msup><mi>e</mi><mrow><mi>m</mi><mo>−</mo><mi>m</mi><mi>′</mi></mrow></msup><mi>z</mi><mo>+</mo><munder><mo>∑</mo><mi>j</mi></munder><msup><mi>e</mi><mrow><msub><mi>s</mi><mi>j</mi></msub><mo>−</mo><mi>m</mi><mi>′</mi></mrow></msup><msub><mi>v</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">z&#39;=e^{m-m&#39;}z+\sum_j e^{s_j-m&#39;}v_j</annotation></semantics></math></p>
-<p>处理所有块后
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>o</mi><mo>=</mo><mi>z</mi><mi>/</mi><mo>ℓ</mo></mrow><annotation encoding="application/x-tex">o=z/\ell</annotation></semantics></math>。旧结果会按新的最大值缩放，因此虽分块求值，数学上仍得到整体
-softmax。浮点运算顺序可能略有区别。</p>
+<p>为什么旧状态需要乘
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>e</mi><mrow><mi>m</mi><mo>−</mo><mi>m</mi><mi>′</mi></mrow></msup><annotation encoding="application/x-tex">e^{m-m&#39;}</annotation></semantics></math>？因为加入新块后最大值可能变大，所有先前的指数应该改用新基准：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>e</mi><mrow><msub><mi>s</mi><mi>j</mi></msub><mo>−</mo><mi>m</mi><mi>′</mi></mrow></msup><mo>=</mo><msup><mi>e</mi><mrow><msub><mi>s</mi><mi>j</mi></msub><mo>−</mo><mi>m</mi></mrow></msup><msup><mi>e</mi><mrow><mi>m</mi><mo>−</mo><mi>m</mi><mi>′</mi></mrow></msup></mrow><annotation encoding="application/x-tex">e^{s_j-m&#39;}=e^{s_j-m}e^{m-m&#39;}</annotation></semantics></math></p>
+<p>把这个等式分别代入已处理位置的分母与加权累积之和，就得到上面两条更新公式。无需再读取旧
+score。末尾
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>o</mi><mo>=</mo><mi>z</mi><mi>/</mi><mo>ℓ</mo></mrow><annotation encoding="application/x-tex">o=z/\ell</annotation></semantics></math>
+与整体 softmax 加权求和数学等价（实际浮点舍入可略有区别）。</p>
+<h3 id="手算一个两块例子">手算一个两块例子</h3>
+<p>第一块分数 [2,1]，对应 V=[1,3]（为方便取
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mi>v</mi></msub><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">d_v=1</annotation></semantics></math>）。处理完第一块：m=2，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>ℓ</mo><mo>=</mo><mn>1</mn><mo>+</mo><msup><mi>e</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><mo>≈</mo><mn>1.367879</mn></mrow><annotation encoding="application/x-tex">\ell=1+e^{-1}\approx1.367879</annotation></semantics></math>，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>z</mi><mo>=</mo><mn>1</mn><mo>+</mo><mn>3</mn><msup><mi>e</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><mo>≈</mo><mn>2.103638</mn></mrow><annotation encoding="application/x-tex">z=1+3e^{-1}\approx2.103638</annotation></semantics></math>。</p>
+<p>第二块分数 [3,0]，对应 V=[5,7]。新最大值 m’=3，旧状态都乘
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>e</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><annotation encoding="application/x-tex">e^{-1}</annotation></semantics></math>，新块贡献为
+[1,<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>e</mi><mrow><mi>−</mi><mn>3</mn></mrow></msup><annotation encoding="application/x-tex">e^{-3}</annotation></semantics></math>]：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>ℓ</mo><mi>′</mi><mo>=</mo><msup><mi>e</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>+</mo><msup><mi>e</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><mo stretchy="true" form="postfix">)</mo></mrow><mo>+</mo><mn>1</mn><mo>+</mo><msup><mi>e</mi><mrow><mi>−</mi><mn>3</mn></mrow></msup><mo>≈</mo><mn>1.553002</mn></mrow><annotation encoding="application/x-tex">\ell&#39;=e^{-1}(1+e^{-1})+1+e^{-3}\approx1.553002</annotation></semantics></math></p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>z</mi><mi>′</mi><mo>=</mo><msup><mi>e</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>+</mo><mn>3</mn><msup><mi>e</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><mo stretchy="true" form="postfix">)</mo></mrow><mo>+</mo><mn>5</mn><mo>+</mo><mn>7</mn><msup><mi>e</mi><mrow><mi>−</mi><mn>3</mn></mrow></msup><mo>≈</mo><mn>6.122396</mn></mrow><annotation encoding="application/x-tex">z&#39;=e^{-1}(1+3e^{-1})+5+7e^{-3}\approx6.122396</annotation></semantics></math></p>
+<p>输出约为 3.942，等同于直接对 [2,1,3,0] 做一次 softmax，再加权
+[1,3,5,7]。注意最终输出只除一次总分母，而非把每块的归一化输出直接相加。</p>
 <h2 id="section-3">三、GPU 实现的关键</h2>
 <p>取若干 Q 行和 K/V 行为 tile，载入片上存储，利用 Tensor Core
 做点积；在片上对 score tile 执行 softmax 更新与 AV
@@ -66,7 +132,7 @@ query，主要瓶颈可能是读取历史 KV/权重，尤其低 batch。专门�
 kernel（例如 split-K
 类分割再归约）会更关注带宽、并行度和工作量平衡。</p>
 <p>FlashAttention 不等于 FlashDecoding 的所有实现，也不是随便把 kernel
-名称改掉就加速。注意头数、GQA/MLA 缓存布局、硬件、dropout/casual mask
+名称改掉就加速。注意头数、GQA/MLA 缓存布局、硬件、dropout/causal mask
 等支持。</p>
 <h2 id="section-6">六、能跟什么技术叠加？</h2>
 <p>GQA/MQA、MLA 更改 K/V 布局，DSA/SWA 改变参加 attention 的位置，KV

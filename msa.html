@@ -33,11 +33,41 @@ head、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semant
 对历史 token
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>j</mi><annotation encoding="application/x-tex">j</annotation></semantics></math>
 的相似度为：</p>
+<p>这里
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math>
+是当前 token
+位置，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>j</mi><annotation encoding="application/x-tex">j</annotation></semantics></math>
+是历史 token
+位置，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>r</mi><annotation encoding="application/x-tex">r</annotation></semantics></math>
+是 GQA 组号，上标
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>I</mi><annotation encoding="application/x-tex">I</annotation></semantics></math>
+表示 Index
+分支，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>I</mi></msub><annotation encoding="application/x-tex">d_I</annotation></semantics></math>
+是索引头维度。点积双方都是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>I</mi></msub><annotation encoding="application/x-tex">d_I</annotation></semantics></math>
+维向量。单个 query 的索引 Q 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><mo>×</mo><msub><mi>d</mi><mi>I</mi></msub></mrow><annotation encoding="application/x-tex">H_{kv}\times d_I</annotation></semantics></math>，全部历史索引
+K 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><msub><mi>d</mi><mi>I</mi></msub></mrow><annotation encoding="application/x-tex">L\times d_I</annotation></semantics></math>（各组共享），与主
+Q 的
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>q</mi></msub><mo>×</mo><msub><mi>d</mi><mi>h</mi></msub></mrow><annotation encoding="application/x-tex">H_q\times d_h</annotation></semantics></math>
+区别开。</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>u</mi><mrow><mi>i</mi><mi>j</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>=</mo><mfrac><mrow><msubsup><mi>q</mi><mi>i</mi><mrow><mi>I</mi><mo>,</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow></msubsup><mo>⋅</mo><msubsup><mi>k</mi><mi>j</mi><mi>I</mi></msubsup></mrow><msqrt><msub><mi>d</mi><mi>I</mi></msub></msqrt></mfrac></mrow><annotation encoding="application/x-tex">u^{(r)}_{ij}=\frac{q^{I,(r)}_i\cdot k^I_j}{\sqrt{d_I}}</annotation></semantics></math></p>
 <p>对每个块，仅取因果可见 token 的最高分；随后选分数最高的
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math>
 个块，并确保当前位置所在块被包含。</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>s</mi><mrow><mi>i</mi><mi>b</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>=</mo><munder><mo>max</mo><mrow><mi>j</mi><mo>∈</mo><msub><mi>ℬ</mi><mi>b</mi></msub><mo>,</mo><mspace width="0.222em"></mspace><mi>j</mi><mo>≤</mo><mi>i</mi></mrow></munder><msubsup><mi>u</mi><mrow><mi>i</mi><mi>j</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>,</mo><mspace width="2.0em"></mspace><msubsup><mi>ℐ</mi><mi>i</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>=</mo><msub><mo>TopK</mo><mi>b</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><msubsup><mi>s</mi><mrow><mi>i</mi><mi>b</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>,</mo><mi>k</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">s^{(r)}_{ib}=\max_{j\in\mathcal B_b,\ j\le i}u^{(r)}_{ij},\qquad \mathcal I^{(r)}_i=\operatorname{TopK}_b(s^{(r)}_{ib},k)</annotation></semantics></math></p>
+<p>其中
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>b</mi><annotation encoding="application/x-tex">b</annotation></semantics></math>
+为块编号（不是块容量
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ℬ</mi><mi>b</mi></msub><annotation encoding="application/x-tex">\mathcal B_b</annotation></semantics></math>
+为块 b
+所含的原始位置集合，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>s</mi><mrow><mi>i</mi><mi>b</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><annotation encoding="application/x-tex">s^{(r)}_{ib}</annotation></semantics></math>
+是该 query/组对块 b
+的标量分数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>ℐ</mi><mi>i</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><annotation encoding="application/x-tex">\mathcal I_i^{(r)}</annotation></semantics></math>
+是选中块编号集合。假设块 b 可见 token 分数为
+[0.1,2.7,-1,0.5]，块分数就是
+2.7；未来位置不参与最大值，无可见位置的块分数为负无穷。</p>
 <p>关键是<strong>各 GQA 组独立选择，而同组 query heads
 共享选择结果</strong>。两组可以分别查找代码定义、用户历史偏好等不同信息。这里的
 max pooling 是对分数取最大值，不能理解成把整个主 KV
@@ -61,6 +91,25 @@ alt="相同历史、不同 GQA 组的选块示例" />
 组中的任意主 query head
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>h</mi><annotation encoding="application/x-tex">h</annotation></semantics></math>，计算：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>o</mi><mi>i</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>h</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>∈</mo><msubsup><mi>𝒮</mi><mi>i</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup></mrow></munder><mfrac><mrow><mo>exp</mo><mrow><mo stretchy="true" form="prefix">(</mo><msubsup><mi>q</mi><mi>i</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>h</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>⋅</mo><msubsup><mi>k</mi><mi>j</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mi>/</mi><msqrt><msub><mi>d</mi><mi>h</mi></msub></msqrt><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mrow><munder><mo>∑</mo><mrow><mi>t</mi><mo>∈</mo><msubsup><mi>𝒮</mi><mi>i</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup></mrow></munder><mo>exp</mo><mrow><mo stretchy="true" form="prefix">(</mo><msubsup><mi>q</mi><mi>i</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>h</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>⋅</mo><msubsup><mi>k</mi><mi>t</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mi>/</mi><msqrt><msub><mi>d</mi><mi>h</mi></msub></msqrt><mo stretchy="true" form="postfix">)</mo></mrow></mrow></mfrac><msubsup><mi>v</mi><mi>j</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup></mrow><annotation encoding="application/x-tex">o_i^{(h)}=\sum_{j\in\mathcal S_i^{(r)}}\frac{\exp(q_i^{(h)}\cdot k_j^{(r)}/\sqrt{d_h})}{\sum_{t\in\mathcal S_i^{(r)}}\exp(q_i^{(h)}\cdot k_t^{(r)}/\sqrt{d_h})}v_j^{(r)}</annotation></semantics></math></p>
+<p>公式里
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>h</mi><annotation encoding="application/x-tex">h</annotation></semantics></math>
+是主 Query head 编号（属于第 r
+组），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>h</mi></msub><annotation encoding="application/x-tex">d_h</annotation></semantics></math>
+是主注意力每头维度，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>q</mi><mi>i</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>h</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>,</mo><msubsup><mi>k</mi><mi>j</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><mo>,</mo><msubsup><mi>v</mi><mi>j</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup></mrow><annotation encoding="application/x-tex">q_i^{(h)},k_j^{(r)},v_j^{(r)}</annotation></semantics></math>
+都是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>h</mi></msub><annotation encoding="application/x-tex">d_h</annotation></semantics></math>
+维；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>𝒮</mi><mi>i</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></msubsup><annotation encoding="application/x-tex">\mathcal S_i^{(r)}</annotation></semantics></math>
+由选中块展开成具体 token 编号。分母中的
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+只是遍历集合的临时变量。令集合中有
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>M</mi><annotation encoding="application/x-tex">M</annotation></semantics></math>
+个可见位置，主 Q 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><msub><mi>d</mi><mi>h</mi></msub></mrow><annotation encoding="application/x-tex">1\times d_h</annotation></semantics></math>，选中
+K/V 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>M</mi><mo>×</mo><msub><mi>d</mi><mi>h</mi></msub></mrow><annotation encoding="application/x-tex">M\times d_h</annotation></semantics></math>，每头权重是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><mi>M</mi></mrow><annotation encoding="application/x-tex">1\times M</annotation></semantics></math>，输出为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><msub><mi>d</mi><mi>h</mi></msub></mrow><annotation encoding="application/x-tex">1\times d_h</annotation></semantics></math>。同组不同
+Q head 即使读相同 M 个位置，也有各自的 softmax 权重。</p>
 <p>索引分数只决定哪些 token 参与，不是用来直接加权 value
 的权重。主注意力在选出的集合内精确计算 softmax；相对于全历史 dense
 attention 整体仍是近似，质量依赖索引器和模型训练。</p>
@@ -122,6 +171,11 @@ token 仍可能需要它。</p>
 是离散选择，不能单靠最终语言模型损失直接学习索引排序。训练时用主注意力分布指导轻量索引器，例如在选定集合上最小化
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>D</mi><mrow><mi mathvariant="normal">K</mi><mi mathvariant="normal">L</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>P</mi><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi></mrow></msub><mo stretchy="false" form="postfix">‖</mo><msub><mi>P</mi><mrow><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">x</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">D_{\mathrm{KL}}(P_{\mathrm{main}}\Vert P_{\mathrm{index}})</annotation></semantics></math>；索引损失隔离于
 backbone，先让索引器适应目标分布，再进行稀疏继续训练，或从头训练稀疏模型。</p>
+<p>KL（Kullback-Leibler
+divergence）衡量两个概率分布的差异：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>D</mi><mrow><mi mathvariant="normal">K</mi><mi mathvariant="normal">L</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>P</mi><mo stretchy="false" form="postfix">‖</mo><mi>R</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><msub><mo>∑</mo><mi>j</mi></msub><msub><mi>P</mi><mi>j</mi></msub><mo>log</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>P</mi><mi>j</mi></msub><mi>/</mi><msub><mi>R</mi><mi>j</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">D_{\mathrm{KL}}(P\Vert R)=\sum_jP_j\log(P_j/R_j)</annotation></semantics></math>。教师概率为同组主头的
+softmax 概率均值，学生概率为该组索引分数的 softmax（训练用；推理排序无需
+softmax）。stop-gradient
+只让这项辅助损失更新索引支路，避免主网络为了迎合一个较弱的索引器而改变表示。</p>
 <p>原论文报告在 109B 实验模型、百万上下文条件下，attention 理论计算量比
 GQA 低约 28.4 倍；H800 上报告 prefill 14.2 倍、decode 7.6 倍 attention
 实测加速。不能把这些数字直接套用到任意 API 或不同 GPU。</p>
@@ -179,6 +233,7 @@ Attention，2026 年 6 月</a>，重点看 §3、§4 和 §5。</li>
 <li><a href="https://github.com/MiniMax-AI/MiniMax-M3">MiniMax-M3
 模型页面</a>。</li>
 <li>延伸阅读：<a href="msa2.html">MSA2</a>、<a
-href="mflashkv.html">MFlashKV</a>、<a href="gqa.html">GQA/MQA</a>。</li>
+href="mflashkv.html">MFlashKV</a>、<a href="gqa.html">GQA</a>、<a
+href="mqa.html">MQA</a>。</li>
 </ul>
 </article><nav class="article-nav" aria-label="相邻词条"><a href="dsa.html"><small>上一篇</small>DSA · DeepSeek 稀疏注意力</a><a href="msa2.html"><small>下一篇</small>MSA2 · MiniMax 稀疏注意力 2</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

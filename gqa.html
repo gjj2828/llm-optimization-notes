@@ -48,7 +48,15 @@ alt="MHA → MQA → GQA 的头共享对比" />
 </tr>
 </tbody>
 </table></div>
-<p>对 GQA，若
+<p>令
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mi>q</mi></msub><annotation encoding="application/x-tex">H_q</annotation></semantics></math>
+为 Query head
+数、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><annotation encoding="application/x-tex">H_{kv}</annotation></semantics></math>
+为 KV head
+数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>
+为序列中的 token
+数、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>d</mi><annotation encoding="application/x-tex">d</annotation></semantics></math>
+为等维 Q/K/V 的每头维度。对 GQA，若
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mi>q</mi></msub><annotation encoding="application/x-tex">H_q</annotation></semantics></math>
 能被
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><annotation encoding="application/x-tex">H_{kv}</annotation></semantics></math>
@@ -59,7 +67,21 @@ head
 使用 KV head
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌊</mo><mi>i</mi><mi>/</mi><mi>g</mi><mo stretchy="false" form="postfix">⌋</mo></mrow><annotation encoding="application/x-tex">\lfloor i/g\rfloor</annotation></semantics></math>（从
 0 开始）。</p>
-<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>O</mi><mi>i</mi></msub><mo>=</mo><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">f</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">m</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">x</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mfrac><mrow><msub><mi>Q</mi><mi>i</mi></msub><msubsup><mi>K</mi><mrow><mo stretchy="false" form="prefix">⌊</mo><mi>i</mi><mi>/</mi><mi>g</mi><mo stretchy="false" form="postfix">⌋</mo></mrow><mi>T</mi></msubsup></mrow><msqrt><mi>d</mi></msqrt></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><msub><mi>V</mi><mrow><mo stretchy="false" form="prefix">⌊</mo><mi>i</mi><mi>/</mi><mi>g</mi><mo stretchy="false" form="postfix">⌋</mo></mrow></msub></mrow><annotation encoding="application/x-tex">O_i=\mathrm{softmax}\left(\frac{Q_iK_{\lfloor i/g\rfloor}^T}{\sqrt d}\right)V_{\lfloor i/g\rfloor}</annotation></semantics></math></p>
+<p>例如 32 Q heads、8 KV heads，g=4；Q head 0–3 读 KV head 0，4–7 读 KV
+head 1，依次类推。一般记当前 KV 组号为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>j</mi><mo>=</mo><mo stretchy="false" form="prefix">⌊</mo><mi>i</mi><mi>/</mi><mi>g</mi><mo stretchy="false" form="postfix">⌋</mo></mrow><annotation encoding="application/x-tex">j=\lfloor i/g\rfloor</annotation></semantics></math>，floor
+为向下取整。</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>S</mi><mi>i</mi></msub><mo>=</mo><mfrac><mrow><msub><mi>Q</mi><mi>i</mi></msub><msubsup><mi>K</mi><mi>j</mi><mi>T</mi></msubsup></mrow><msqrt><mi>d</mi></msqrt></mfrac><mo>+</mo><mi>M</mi><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>A</mi><mi>i</mi></msub><mo>=</mo><msub><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">f</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">m</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">x</mi></mrow><mrow><mi>r</mi><mi>o</mi><mi>w</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>S</mi><mi>i</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>O</mi><mi>i</mi></msub><mo>=</mo><msub><mi>A</mi><mi>i</mi></msub><msub><mi>V</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">S_i=\frac{Q_iK_j^T}{\sqrt d}+M,\qquad A_i=\mathrm{softmax}_{row}(S_i),\qquad O_i=A_iV_j</annotation></semantics></math></p>
+<p>这里
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>Q</mi><mi>i</mi></msub><annotation encoding="application/x-tex">Q_i</annotation></semantics></math>、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>K</mi><mi>j</mi></msub><annotation encoding="application/x-tex">K_j</annotation></semantics></math>、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>V</mi><mi>j</mi></msub><annotation encoding="application/x-tex">V_j</annotation></semantics></math>
+都是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>d</mi></mrow><annotation encoding="application/x-tex">L\times d</annotation></semantics></math>，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>M</mi><annotation encoding="application/x-tex">M</annotation></semantics></math>
+为因果掩码（未来位置设为负无穷），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>S</mi><mi>i</mi></msub><mo>,</mo><msub><mi>A</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">S_i,A_i</annotation></semantics></math>
+均是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>L</mi></mrow><annotation encoding="application/x-tex">L\times L</annotation></semantics></math>；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>O</mi><mi>i</mi></msub><annotation encoding="application/x-tex">O_i</annotation></semantics></math>
+是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>d</mi></mrow><annotation encoding="application/x-tex">L\times d</annotation></semantics></math>。组号
+j 表示第几组 KV，不是被读取的历史位置。</p>
 <p>同一组的多个 Q head <strong>仍有各自的 Q 和注意力权重</strong>。即使
 key 相同，不同 Q 产生的分数与输出可以不同。</p>
 <h2 id="section-3">三、缓存节省如何计算？</h2>
@@ -110,7 +132,9 @@ batch），投影矩阵
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>4096</mn><mo>×</mo><mn>1024</mn></mrow><annotation encoding="application/x-tex">4096\times1024</annotation></semantics></math>，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>W</mi><mi>O</mi></msub><annotation encoding="application/x-tex">W_O</annotation></semantics></math>
 仍为
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>4096</mn><mo>×</mo><mn>4096</mn></mrow><annotation encoding="application/x-tex">4096\times4096</annotation></semantics></math>。</p>
-<p>带 batch 的投影后 Q shape 为
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+为批次序列数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>D</mi><annotation encoding="application/x-tex">D</annotation></semantics></math>
+为模型 hidden size。带 batch 的投影后 Q shape 为
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">[</mo><mi>B</mi><mo>,</mo><mi>L</mi><mo>,</mo><msub><mi>H</mi><mi>q</mi></msub><mo>,</mo><mi>d</mi><mo stretchy="true" form="postfix">]</mo></mrow><annotation encoding="application/x-tex">[B,L,H_q,d]</annotation></semantics></math>；K
 和 V shape 为
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">[</mo><mi>B</mi><mo>,</mo><mi>L</mi><mo>,</mo><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><mo>,</mo><mi>d</mi><mo stretchy="true" form="postfix">]</mo></mrow><annotation encoding="application/x-tex">[B,L,H_{kv},d]</annotation></semantics></math>。每个

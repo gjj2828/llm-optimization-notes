@@ -19,6 +19,57 @@ aria-hidden="true">DSA：轻量索引器先选历史，主注意力再精算</fi
 </figure>
 <h2 id="section-2">二、Lightning Indexer
 怎样筛选历史？</h2>
+<p>先区分两条分支：索引器有独立的轻量投影，只负责选位置；主注意力仍用 <a
+href="mla.html">MLA</a> 的 Q 与 KV。设索引头数为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mi>I</mi></msub><annotation encoding="application/x-tex">H_I</annotation></semantics></math>、索引头维度为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>I</mi></msub><annotation encoding="application/x-tex">d_I</annotation></semantics></math>：</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>符号</th>
+<th>含义与维度</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi><mo>,</mo><mi>s</mi></mrow><annotation encoding="application/x-tex">t,s</annotation></semantics></math></td>
+<td>当前 Query
+位置、被考察的历史位置，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>≤</mo><mi>s</mi><mo>≤</mo><mi>t</mi></mrow><annotation encoding="application/x-tex">1\le s\le t</annotation></semantics></math></td>
+</tr>
+<tr class="even">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>j</mi><annotation encoding="application/x-tex">j</annotation></semantics></math></td>
+<td>索引头编号，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>≤</mo><mi>j</mi><mo>≤</mo><msub><mi>H</mi><mi>I</mi></msub></mrow><annotation encoding="application/x-tex">1\le j\le H_I</annotation></semantics></math></td>
+</tr>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>q</mi><mrow><mi>t</mi><mo>,</mo><mi>j</mi></mrow><mi>I</mi></msubsup><annotation encoding="application/x-tex">q^I_{t,j}</annotation></semantics></math></td>
+<td>第 t 个 token 的第 j 个索引
+Query，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mi>I</mi></msub><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">d_I\times1</annotation></semantics></math></td>
+</tr>
+<tr class="even">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>k</mi><mi>s</mi><mi>I</mi></msubsup><annotation encoding="application/x-tex">k_s^I</annotation></semantics></math></td>
+<td>第 s 个历史 token 的共享索引
+Key，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mi>I</mi></msub><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">d_I\times1</annotation></semantics></math></td>
+</tr>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>w</mi><mrow><mi>t</mi><mo>,</mo><mi>j</mi></mrow></msub><annotation encoding="application/x-tex">w_{t,j}</annotation></semantics></math></td>
+<td>当前 token 为第 j 个索引头产生的标量权重</td>
+</tr>
+<tr class="even">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>I</mi><mrow><mi>t</mi><mo>,</mo><mi>s</mi></mrow></msub><annotation encoding="application/x-tex">I_{t,s}</annotation></semantics></math></td>
+<td>两个位置之间的标量索引分数</td>
+</tr>
+<tr class="odd">
+<td>上标
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>I</mi><annotation encoding="application/x-tex">I</annotation></semantics></math></td>
+<td>Index（索引分支），不是乘方</td>
+</tr>
+</tbody>
+</table></div>
+<p>索引 Q、K 和头权重均由对应位置的隐藏状态投影得到。单个 query
+的全部索引 Q 逻辑形状是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>I</mi></msub><mo>×</mo><msub><mi>d</mi><mi>I</mi></msub></mrow><annotation encoding="application/x-tex">H_I\times d_I</annotation></semantics></math>，完整历史索引
+K 是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><msub><mi>d</mi><mi>I</mi></msub></mrow><annotation encoding="application/x-tex">L\times d_I</annotation></semantics></math>。</p>
 <p>给当前位置
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
 与历史位置
@@ -32,6 +83,15 @@ key，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semanti
 是当前 query
 对各索引头的权重。索引器用低维表示和较少头数，工程中可低精度执行。注意这并不是主注意力的精确
 softmax 权重，只是训练得到的选择依据。</p>
+<p>计算时先为每个索引头做点积，ReLU 将负值截为
+0，再乘该头权重，最后对头求和。比如两个索引头对同一个历史 token 的点积为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>3</mn><mo>,</mo><mi>−</mi><mn>2</mn></mrow><annotation encoding="application/x-tex">3,-2</annotation></semantics></math>，头权重为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.5</mn><mo>,</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">0.5,2</annotation></semantics></math>，索引分数就是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.5</mn><mo>×</mo><mn>3</mn><mo>+</mo><mn>2</mn><mo>×</mo><mn>0</mn><mo>=</mo><mn>1.5</mn></mrow><annotation encoding="application/x-tex">0.5\times3+2\times0=1.5</annotation></semantics></math>。对一个
+query，索引器形成
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>I</mi></msub><mo>×</mo><mi>t</mi></mrow><annotation encoding="application/x-tex">H_I\times t</annotation></semantics></math>
+个头级分数，再汇总成长度 t 的分数向量。TopK 返回最多 k
+个位置编号，不是分数。</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>𝒮</mi><mi>t</mi></msub><mo>=</mo><msub><mo>TopK</mo><mrow><mi>s</mi><mo>≤</mo><mi>t</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>I</mi><mrow><mi>t</mi><mo>,</mo><mi>s</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\mathcal S_t=\operatorname{TopK}_{s\le t}(I_{t,s})</annotation></semantics></math></p>
 <p>例如历史位置 1–8 索引分数为
 0.2、2.1、0.3、4.0、0.9、3.5、0.1、1.5，若 K=3，选择位置
@@ -40,6 +100,24 @@ softmax 权重，只是训练得到的选择依据。</p>
 <p>selected 是历史位置的索引，不是 embedding 本身。读取对应的 MLA latent
 和位置分量，对这组历史做真正的 attention：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>o</mi><mi>t</mi></msub><mo>=</mo><mrow><mi mathvariant="normal">A</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">n</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>q</mi><mi>t</mi></msub><mo>,</mo><mo stretchy="false" form="prefix">{</mo><mi>K</mi><msub><mi>V</mi><mi>s</mi></msub><mo>:</mo><mi>s</mi><mo>∈</mo><msub><mi>𝒮</mi><mi>t</mi></msub><mo stretchy="false" form="postfix">}</mo><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">o_t=\mathrm{Attention}(q_t,\{KV_s:s\in\mathcal S_t\})</annotation></semantics></math></p>
+<p>上式的
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>q</mi><mi>t</mi></msub><annotation encoding="application/x-tex">q_t</annotation></semantics></math>
+是主 Query（不是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>q</mi><mi>I</mi></msup><annotation encoding="application/x-tex">q^I</annotation></semantics></math>），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi><msub><mi>V</mi><mi>s</mi></msub></mrow><annotation encoding="application/x-tex">KV_s</annotation></semantics></math>
+是位置 s
+的主缓存；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>o</mi><mi>t</mi></msub><annotation encoding="application/x-tex">o_t</annotation></semantics></math>
+是主输出。若选中
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>m</mi><mi>t</mi></msub><mo>=</mo><mo>min</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>k</mi><mo>,</mo><mi>t</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">m_t=\min(k,t)</annotation></semantics></math>
+个位置，按 MLA 吸收计算，一个主 head 的内容 Query 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><msub><mi>d</mi><mi>c</mi></msub></mrow><annotation encoding="application/x-tex">1\times d_c</annotation></semantics></math>，选中的
+latent 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>m</mi><mi>t</mi></msub><mo>×</mo><msub><mi>d</mi><mi>c</mi></msub></mrow><annotation encoding="application/x-tex">m_t\times d_c</annotation></semantics></math>。内容分数形状是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><msub><mi>m</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">1\times m_t</annotation></semantics></math>，再加独立
+RoPE 点积，对这
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>m</mi><mi>t</mi></msub><annotation encoding="application/x-tex">m_t</annotation></semantics></math>
+个位置做 softmax。若主分数为 [2,1,0]，主权重约
+[0.665,0.245,0.090]。这三项由主 Query 与主 KV 重算，并不是索引器的
+4.0、3.5、2.1。</p>
 <p>训练和推理都要遵守因果约束。V3.2 在适合稀疏 kernel 的 MLA MQA
 表示下，让一次 KV 读取可服务多个主 query heads。</p>
 <h3 id="为什么不直接删除没选中的-kv">为什么不直接删除没选中的 KV？</h3>
@@ -87,7 +165,14 @@ indexer 与稀疏内核性能非常重要。</p>
 <h2 id="section-5">五、如何训练 Indexer？</h2>
 <p>V3.2 技术报告描述了先在 dense attention 下训练轻量
 indexer，使它学习主 attention
-的分布；然后使用稀疏选择继续训练模型。可将这理解为先学会“快速找重点”，再让主网络适应从筛选后的信息提取答案。具体损失与实现见原报告
+的分布；然后使用稀疏选择继续训练模型。可将这理解为先学会“快速找重点”，再让主网络适应从筛选后的信息提取答案。训练时，主注意力各头的概率沿头维求和再归一化得到教师分布
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>s</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">P(s)</annotation></semantics></math>，索引分数在可见位置做
+softmax 得到学生分布
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>R</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>s</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">R(s)</annotation></semantics></math>，通过
+KL 散度
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mo>∑</mo><mi>s</mi></msub><mi>P</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>s</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>log</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>P</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>s</mi><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mi>R</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>s</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\sum_s P(s)\log(P(s)/R(s))</annotation></semantics></math>
+衡量两者差异，越接近越小。热身时主网络保持 dense
+并冻结非索引器参数，稀疏阶段在选中范围内对齐并继续训练。具体损失见原报告
 §2.1。</p>
 <h2 id="section-6">六、DSA 和 SWA / CSA / CSA2
 有何区别？</h2>

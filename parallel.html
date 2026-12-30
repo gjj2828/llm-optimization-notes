@@ -56,10 +56,38 @@ alt="DP、TP、PP、EP、CP 的设备分工示意" />
 </tbody>
 </table></div>
 <h2 id="section-2">二、TP：同一个请求怎样在多卡算一个线性层？</h2>
-<p>设
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Y</mi><mo>=</mo><mi>X</mi><mi>W</mi></mrow><annotation encoding="application/x-tex">Y=XW</annotation></semantics></math>、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>D</mi><mo>×</mo><mi>M</mi></mrow></msup></mrow><annotation encoding="application/x-tex">W\in\mathbb R^{D\times M}</annotation></semantics></math>。列分片：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msub><mi>W</mi><mn>0</mn></msub><mo>,</mo><msub><mi>W</mi><mn>1</mn></msub><mo stretchy="true" form="postfix">]</mo></mrow></mrow><annotation encoding="application/x-tex">W=[W_0,W_1]</annotation></semantics></math>，则
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Y</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><mi>X</mi><msub><mi>W</mi><mn>0</mn></msub><mo>,</mo><mi>X</mi><msub><mi>W</mi><mn>1</mn></msub><mo stretchy="true" form="postfix">]</mo></mrow></mrow><annotation encoding="application/x-tex">Y=[XW_0,XW_1]</annotation></semantics></math>。两卡各算一部分输出。另一种行分片：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msub><mi>X</mi><mn>0</mn></msub><mo>,</mo><msub><mi>X</mi><mn>1</mn></msub><mo stretchy="true" form="postfix">]</mo></mrow></mrow><annotation encoding="application/x-tex">X=[X_0,X_1]</annotation></semantics></math>，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msub><mi>W</mi><mn>0</mn></msub><mo>;</mo><msub><mi>W</mi><mn>1</mn></msub><mo stretchy="true" form="postfix">]</mo></mrow></mrow><annotation encoding="application/x-tex">W=[W_0;W_1]</annotation></semantics></math>：</p>
+<p>沿用前面 MHA 的行向量写法，X 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>D</mi></mrow><annotation encoding="application/x-tex">L\times D</annotation></semantics></math>（L
+个 token、输入维度 D），W 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>D</mi><mo>×</mo><mi>M</mi></mrow><annotation encoding="application/x-tex">D\times M</annotation></semantics></math>（M
+为输出维度），Y 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>M</mi></mrow><annotation encoding="application/x-tex">L\times M</annotation></semantics></math>。以
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>=</mo><mn>100</mn><mo>,</mo><mi>D</mi><mo>=</mo><mn>4096</mn><mo>,</mo><mi>M</mi><mo>=</mo><mn>8192</mn></mrow><annotation encoding="application/x-tex">L=100,D=4096,M=8192</annotation></semantics></math>、TP=2
+为例：</p>
+<h3 id="列分片column-parallel">列分片（Column Parallel）</h3>
+<p>把 W 沿输出维拆成两个
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>4096</mn><mo>×</mo><mn>4096</mn></mrow><annotation encoding="application/x-tex">4096\times4096</annotation></semantics></math>
+矩阵：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msub><mi>W</mi><mn>0</mn></msub><mo>,</mo><msub><mi>W</mi><mn>1</mn></msub><mo stretchy="true" form="postfix">]</mo></mrow></mrow><annotation encoding="application/x-tex">W=[W_0,W_1]</annotation></semantics></math>。两卡各保留
+X 全部，分别计算
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>Y</mi><mn>0</mn></msub><mo>=</mo><mi>X</mi><msub><mi>W</mi><mn>0</mn></msub><mo>,</mo><msub><mi>Y</mi><mn>1</mn></msub><mo>=</mo><mi>X</mi><msub><mi>W</mi><mn>1</mn></msub></mrow><annotation encoding="application/x-tex">Y_0=XW_0,Y_1=XW_1</annotation></semantics></math>，每个输出为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>100</mn><mo>×</mo><mn>4096</mn></mrow><annotation encoding="application/x-tex">100\times4096</annotation></semantics></math>。若下一步需要完整输出，可做
+All-gather，沿列拼成
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>100</mn><mo>×</mo><mn>8192</mn></mrow><annotation encoding="application/x-tex">100\times8192</annotation></semantics></math>；若下一层能直接消费分片，则可暂不拼回。</p>
+<h3 id="行分片row-parallel">行分片（Row Parallel）</h3>
+<p>把 W 沿输入维拆成两个
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2048</mn><mo>×</mo><mn>8192</mn></mrow><annotation encoding="application/x-tex">2048\times8192</annotation></semantics></math>
+矩阵，纵向拼接记为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msub><mi>W</mi><mn>0</mn></msub><mo>;</mo><msub><mi>W</mi><mn>1</mn></msub><mo stretchy="true" form="postfix">]</mo></mrow></mrow><annotation encoding="application/x-tex">W=[W_0;W_1]</annotation></semantics></math>；相应地将
+X 沿输入维拆成两个
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>100</mn><mo>×</mo><mn>2048</mn></mrow><annotation encoding="application/x-tex">100\times2048</annotation></semantics></math>
+矩阵，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msub><mi>X</mi><mn>0</mn></msub><mo>,</mo><msub><mi>X</mi><mn>1</mn></msub><mo stretchy="true" form="postfix">]</mo></mrow></mrow><annotation encoding="application/x-tex">X=[X_0,X_1]</annotation></semantics></math>。两卡各自计算
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>100</mn><mo>×</mo><mn>8192</mn></mrow><annotation encoding="application/x-tex">100\times8192</annotation></semantics></math>
+的部分结果：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Y</mi><mo>=</mo><msub><mi>X</mi><mn>0</mn></msub><msub><mi>W</mi><mn>0</mn></msub><mo>+</mo><msub><mi>X</mi><mn>1</mn></msub><msub><mi>W</mi><mn>1</mn></msub></mrow><annotation encoding="application/x-tex">Y=X_0W_0+X_1W_1</annotation></semantics></math></p>
+<p>这两份部分结果不是拼接，因为都对应同样 M
+个输出列，每项差的只是输入维度的一半贡献。All-reduce
+可把对应元素相加并使参与设备获得完整结果；All-gather 则是收集并拼接各
+rank 的不同分片。</p>
 <p>各卡算部分结果后求和。配套 TP 可减少每卡权重，且同一个请求使用多个
 rank，但层间频繁通信。Q heads、KV heads 的分片/复制策略受架构和 head
 数制约。</p>
@@ -82,6 +110,13 @@ GPU，专家计算完成后汇回。</p>
 2 卡实例、每实例
 DP2/EP2，则专家组仅跨各自两张卡、通常需要在四个实例中复制专家权重集合，跨实例不直接路由。假如框架的
 EP、DP 含义或分组不一样，必须依据实际配置验证。</p>
+<p>在这个例子中，每个 rank 在 attention 阶段主要处理属于自己的请求，进入
+MoE 阶段后可能将同一 token 的 D
+维激活发给多个被选中的专家设备。假设一个专家在 GPU3、另一个在 GPU5，则
+GPU0 上的该 token 可以被 dispatch 到 3 和 5，计算输出分别发回 GPU0
+后合并；整个 token 并没有因此同时在 8 张卡上跑 attention。All-to-All
+是各 rank 可对多个其它 rank
+发送不同数据，并非把全部激活广播给每一张卡。</p>
 <p>并不是“DP8 × EP8 = 64 卡”，这里两个逻辑组复用 8
 张物理设备。在其它模型/框架中某些并行维度确实相乘，不能一概而论。</p>
 <h2 id="section-5">五、PP 和 CP
@@ -90,10 +125,19 @@ EP、DP 含义或分组不一样，必须依据实际配置验证。</p>
 stage。一个请求必须顺序经过阶段，会产生 pipeline
 bubbles，微批间流水并行提高利用率。权重不需要每层都做 TP
 collective，但激活仍跨 stage 传。</p>
+<p>PP 的具体区别：40 层分成四段，每段负责 10 层的全体 token
+操作。若只有一个小请求，各段通常按 0→1→2→3 执行，设备可能等待；多个
+microbatch（微批）可以像流水线一样同时处在不同阶段，但仍要遵守每个请求的层依赖。</p>
 <p>CP 把一个长序列切给多个 rank。全注意力时每个 rank 的 Q 仍需考虑其它
 rank 持有的可见 K/V，可以 all-gather 或 ring 分块交换并用在线 softmax
 归约，避免每卡持有完整历史（具体实现不同）。它针对超长序列，不等同于 DP
 那样多请求独立处理。</p>
+<p>例如 CP4 将 131,072 token 的 prompt 沿 token 轴分为每 rank 32,768 个
+Query 位置。对完整因果注意力，后段 rank 的 query
+不仅需要本地位置，还必须读前段可见 K/V；可用 ring 交换 K/V
+块，在本地逐块维护在线 softmax 的最大值、分母与累积。它减少单 rank
+持有的全部 token 状态压力，但是通信与计算仍存在。详见 <a
+href="flash.html">FlashAttention</a> 的在线 softmax 推导。</p>
 <h2 id="section-6">六、如何选择？</h2>
 <ul>
 <li>单模型装不进一张卡：TP/PP 或模型量化，MoE 可考虑 EP。</li>

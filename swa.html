@@ -12,6 +12,13 @@ alt="全注意力与滑窗矩阵的可见范围" />
 <figcaption aria-hidden="true">全注意力与滑窗矩阵的可见范围</figcaption>
 </figure>
 <h2 id="section-2">二、因果 Mask 怎样变化？</h2>
+<p>令
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+为当前 Query 的 token
+位置，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>s</mi><annotation encoding="application/x-tex">s</annotation></semantics></math>
+为 Key/Value 的历史 token
+位置，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>W</mi><annotation encoding="application/x-tex">W</annotation></semantics></math>
+为允许关注的窗口长度（包含当前 token），位置从 1 开始计数。</p>
 <p>标准因果 attention 的 query
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
 可看
@@ -30,6 +37,22 @@ token decode 每头最多
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>W</mi><annotation encoding="application/x-tex">W</annotation></semantics></math>
 个配对。滑窗层只需存：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>M</mi><mrow><mi>S</mi><mi>W</mi><mi>A</mi></mrow></msub><mo>=</mo><mn>2</mn><mi>B</mi><mi>N</mi><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><mi>d</mi><mo>min</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mo>,</mo><mi>W</mi><mo stretchy="true" form="postfix">)</mo></mrow><mi>b</mi></mrow><annotation encoding="application/x-tex">M_{SWA}=2BNH_{kv}d\min(L,W)b</annotation></semantics></math></p>
+<p>其中
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+是序列数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+是滑窗层数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><annotation encoding="application/x-tex">H_{kv}</annotation></semantics></math>
+是 KV
+头数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>d</mi><annotation encoding="application/x-tex">d</annotation></semantics></math>
+是等维 K/V
+每头维度，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>b</mi><annotation encoding="application/x-tex">b</annotation></semantics></math>
+是单元素字节数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>
+为当前序列总 token 数。因每条 token 保存 K 和 V 两份，乘以 2；每层只保存
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>min</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mo>,</mo><mi>W</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\min(L,W)</annotation></semantics></math>
+条。L 小于 W 时按实际长度存储，超过 W 后才稳定在 W 条。</p>
+<p>单头 Prefill 即便仍将分数视作
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>L</mi></mrow><annotation encoding="application/x-tex">L\times L</annotation></semantics></math>
+矩阵，有效下三角也只剩一条宽 W 的斜带；单步 Decode 的分数/权重形状为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><mo>min</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mo>,</mo><mi>W</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">1\times\min(L,W)</annotation></semantics></math>。</p>
 <p>设 32 层、8 KV heads、128 维、BF16、窗口 4096，单序列即使上下文达到
 131,072 token，纯滑窗 KV 的理想缓存也只有 0.5 GiB，而普通全局 GQA 是 16
 GiB。注意若有全局层，两类层的 KV 必须分别计算再相加。</p>
@@ -37,7 +60,8 @@ GiB。注意若有全局层，两类层的 KV 必须分别计算再相加。</p>
 <p>堆叠多层滑窗，上一层局部输出本身包含更早信息。理想情况下，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>n</mi><annotation encoding="application/x-tex">n</annotation></semantics></math>
 层的依赖路径可覆盖约
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>+</mo><mi>n</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>W</mi><mo>−</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">1+n(W-1)</annotation></semantics></math>
-个 token。比如窗口 4、3 层，理论最长跨 10 个位置。</p>
+个 token。比如窗口 4、3 层，理论最长覆盖 10 个位置（当前 token 加前面 9
+个）。每增加一层，依赖范围最多向前扩展 W−1 个位置，而不是 W 个。</p>
 <p>但“有依赖路径”不等于能够可靠检索任意一个过往细节。反复局部聚合可能丢失信息，实际有效上下文和任务准确率由训练、架构决定。不能用窗口乘层数直接宣布模型的有效上下文。</p>
 <h2 id="section-5">五、为什么与全局或压缩
 Attention 混合？</h2>

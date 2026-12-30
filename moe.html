@@ -13,11 +13,31 @@ Experts）将其拆成多个专家，每个 token
 <figcaption aria-hidden="true">Token 路由到少量专家再汇合</figcaption>
 </figure>
 <h2 id="section-2">二、Router 如何选择专家？</h2>
-<p>令 token 隐状态为
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation></semantics></math>，路由器产生专家分数
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>r</mi><mo>=</mo><msub><mi>W</mi><mi>r</mi></msub><mi>x</mi></mrow><annotation encoding="application/x-tex">r=W_rx</annotation></semantics></math>。经过
-softmax 或 sigmoid 等实现定义的评分，再按 Top-K 选专家并组合结果：</p>
-<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>y</mi><mo>=</mo><munder><mo>∑</mo><mrow><mi>i</mi><mo>∈</mo><mo>TopK</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow></munder><msub><mi>g</mi><mi>i</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><msub><mi>E</mi><mi>i</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">y=\sum_{i\in\operatorname{TopK}(r)} g_i(x)E_i(x)</annotation></semantics></math></p>
+<p>假设某层有
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>E</mi><annotation encoding="application/x-tex">E</annotation></semantics></math>
+个路由专家，token 隐状态为列向量
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow><annotation encoding="application/x-tex">x\in\mathbb R^D</annotation></semantics></math>。路由器权重
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mi>r</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>E</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow><annotation encoding="application/x-tex">W_r\in\mathbb R^{E\times D}</annotation></semantics></math>，得到
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>r</mi><mo>=</mo><msub><mi>W</mi><mi>r</mi></msub><mi>x</mi></mrow><annotation encoding="application/x-tex">r=W_rx</annotation></semantics></math>，即
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>E</mi><mo>×</mo><mi>D</mi><mo stretchy="true" form="postfix">)</mo></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>D</mi><mo>×</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mi>E</mi><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">(E\times D)(D\times1)=E\times1</annotation></semantics></math>，每项是一个专家分数。</p>
+<p>对分数应用 softmax 或 sigmoid 等模型定义的评分，再选前 K
+个专家并按模型规定的权重组合：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>y</mi><mo>=</mo><munder><mo>∑</mo><mrow><mi>i</mi><mo>∈</mo><mi>𝒯</mi></mrow></munder><msub><mi>g</mi><mi>i</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><msub><mi>E</mi><mi>i</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><mi>𝒯</mi><mo>=</mo><mo>TopK</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>r</mi><mo>,</mo><mi>K</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">y=\sum_{i\in\mathcal T} g_i(x)E_i(x),\qquad \mathcal T=\operatorname{TopK}(r,K)</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math>
+是专家编号，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝒯</mi><annotation encoding="application/x-tex">\mathcal T</annotation></semantics></math>
+为选中专家编号集合；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>g</mi><mi>i</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">g_i(x)</annotation></semantics></math>
+是对应标量路由权重（有的模型对 Top-K 权重再归一化，有的使用 sigmoid
+和其它缩放），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>E</mi><mi>i</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">E_i(x)</annotation></semantics></math>
+是第 i 个专家的 D 维输出，最终
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>y</mi><annotation encoding="application/x-tex">y</annotation></semantics></math>
+仍为 D
+维，便于残差连接。为简洁，上式以按原始分数排序来示意；实际路由可能对排名使用额外
+bias。</p>
+<p>例如四个专家分数 [0.1,2.0,1.0,-0.2]，Top-2 选第 2、3
+个。若在选中分数上做 softmax，权重约
+0.731、0.269。若这两个专家输出分别为 [1,2]、[3,4]，那么加权结果约为
+[1.538,2.538]。路由权重是随 token 动态计算的，而每个专家本身的 FFN
+权重是训练得到的固定参数。</p>
 <p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>E</mi><mi>i</mi></msub><annotation encoding="application/x-tex">E_i</annotation></semantics></math>
 通常是
 FFN；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>g</mi><mi>i</mi></msub><annotation encoding="application/x-tex">g_i</annotation></semantics></math>
@@ -56,6 +76,16 @@ FFN；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semanti
 30M”等价计算总显存。</p>
 <h2 id="section-4">四、Expert Parallelism
 的数据流</h2>
+<p>一个常见 SwiGLU 专家可用三次线性映射表示：门控和上投影分别是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mi>g</mi></msub><mo>,</mo><msub><mi>W</mi><mi>u</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>F</mi><mo>×</mo><mi>D</mi></mrow></msup></mrow><annotation encoding="application/x-tex">W_g,W_u\in\mathbb R^{F\times D}</annotation></semantics></math>，下投影
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mi>d</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>D</mi><mo>×</mo><mi>F</mi></mrow></msup></mrow><annotation encoding="application/x-tex">W_d\in\mathbb R^{D\times F}</annotation></semantics></math>，F
+是该专家 FFN 中间宽度。忽略 bias，参数约为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>3</mn><mi>D</mi><mi>F</mi></mrow><annotation encoding="application/x-tex">3DF</annotation></semantics></math>；输出
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mi>d</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">L</mi><mi mathvariant="normal">U</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>W</mi><mi>g</mi></msub><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>⊙</mo><msub><mi>W</mi><mi>u</mi></msub><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">W_d(\mathrm{SiLU}(W_gx)\odot W_ux)</annotation></semantics></math>
+为 D
+维；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>⊙</mi><annotation encoding="application/x-tex">\odot</annotation></semantics></math>
+是逐元素相乘。Top-K 节约的是只执行部分专家的 FFN，而不是缩短 token
+历史。</p>
 <p>当专家分布在多张 GPU 上时，路由器得到目的专家，每个 rank 把对应 token
 hidden state 派发到存放目标专家的设备，通常是 all-to-all 通信。专家完成
 FFN 后将输出交换回原 rank，按权重合并。Attention DP 和 EP

@@ -26,9 +26,19 @@ KV。</li>
 </ol>
 <p>这不会改变模型 attention 或 FFN 的数学，只改变在哪些硬件上执行。</p>
 <h2 id="section-3">三、什么是 TTFT、TPOT、Goodput？</h2>
+<p>这些指标衡量不同的阶段，且不应只比较平均值。一些服务以首个非空文本
+token 为首 token，另一些以产生第一个输出事件为准，需统一测量口径。</p>
 <p>TTFT：从请求到第一个 token 的耗时，包括排队、prefill、可能的传输和首
 token 相关处理。TPOT（Time Per Output Token）：稳态输出 token
 间隔的度量，实际测量口径通常要看服务定义。</p>
+<p>TTFT（Time to First Token）衡量首次响应，TPOT
+衡量后续输出。比如收到请求 450ms 后输出第一个 token，后面 9 个 token
+共耗时 180ms，则 TTFT=450ms，后续平均 TPOT=20ms，对应约 50
+token/s。不应把这两段合并称为稳态 Decode TPS。</p>
+<p>SLO（Service Level Objective）是服务目标，例如要求 TTFT≤1s 且
+TPOT≤50ms。若 100 个请求每秒完成，却只有 70
+个同时符合两个目标，则满足目标的 goodput 为 70
+requests/s（此为示例口径，不同论文还可能按 GPU 资源归一化）。</p>
 <p>Goodput 关注在目标 TTFT、TPOT SLO 均符合时能完成多少请求，而不是简单
 raw tokens/s。分离可以提高满足时延目标的吞吐，因为两侧能独立优化。</p>
 <h2 id="section-4">四、KV Transfer 的代价如何算？</h2>
@@ -36,6 +46,10 @@ raw tokens/s。分离可以提高满足时延目标的吞吐，因为两侧能�
 128 KiB。若 prompt 131,072 token，未压缩全 KV 是 16
 GiB。假设有效传输带宽 50 GB/s，仅大致数据搬运下界：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mfrac><mrow><mn>16</mn><mo>×</mo><msup><mn>2</mn><mn>30</mn></msup></mrow><mrow><mn>50</mn><mo>×</mo><msup><mn>10</mn><mn>9</mn></msup></mrow></mfrac><mo>≈</mo><mn>0.344</mn><mspace width="0.222em"></mspace><mi mathvariant="normal">s</mi></mrow><annotation encoding="application/x-tex">\frac{16\times2^{30}}{50\times10^9}\approx0.344\ \mathrm{s}</annotation></semantics></math></p>
+<p>这个式子的分子是数据体积（16 GiB 转为字节），分母是有效带宽（50
+十进制 GB/s）。若网络标称 400 Gb/s，除以 8 仅得到理论 50
+GB/s，真实有效吞吐可能因协议和网络利用率低于该值。单个请求若只传输未命中前缀部分或可复用已有远端
+KV，其实际 payload 还会不同。</p>
 <p>还没计序列化、设备同步、网络竞争或重分片成本。并行分片可让多条链路同时工作，但远端多次搬运、TP
 配置不一致、拥塞会增加延迟。MLA、FP8/FP4 cache、分层传输有利于降低
 payload。</p>

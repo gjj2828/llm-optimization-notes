@@ -25,6 +25,13 @@ alt="逻辑 KV block 到物理显存 block 的映射" />
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
 个 token 的 KV 时：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">logical block</mtext><mo>=</mo><mo stretchy="false" form="prefix">⌊</mo><mi>t</mi><mi>/</mi><mi>b</mi><mo stretchy="false" form="postfix">⌋</mo><mo>,</mo><mspace width="1.0em"></mspace><mtext mathvariant="normal">offset</mtext><mo>=</mo><mi>t</mi><mrow><mspace width="0.222em"></mspace><mo>mod</mo><mspace width="0.222em"></mspace><mi>b</mi></mrow></mrow><annotation encoding="application/x-tex">\text{logical block}=\lfloor t/b\rfloor,\quad\text{offset}=t\bmod b</annotation></semantics></math></p>
+<p>这里
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+为序列中的 token 下标（从 0
+开始），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>b</mi><mo>=</mo><mn>16</mn></mrow><annotation encoding="application/x-tex">b=16</annotation></semantics></math>
+为每个块容纳的 token 数，floor 表示向下取整，mod 表示整除后的余数。例如
+t=35：逻辑块号为 2，块内偏移为 3；查询该请求的 block table 第 2 项，得到
+P12，再读取 P12 内第 3 个位置。逻辑块的编号不等于物理显存地址。</p>
 <p>其中
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>b</mi><annotation encoding="application/x-tex">b</annotation></semantics></math>
 是块的 token 容量。内核通过 block table 找到物理地址，再按 offset
@@ -36,6 +43,12 @@ alt="逻辑 KV block 到物理显存 block 的映射" />
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>
 的请求分配量约为：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>L</mi><mrow><mi>a</mi><mi>l</mi><mi>l</mi><mi>o</mi><mi>c</mi><mi>a</mi><mi>t</mi><mi>e</mi><mi>d</mi></mrow></msub><mo>=</mo><mi>b</mi><mo stretchy="false" form="prefix">⌈</mo><mi>L</mi><mi>/</mi><mi>b</mi><mo stretchy="false" form="postfix">⌉</mo></mrow><annotation encoding="application/x-tex">L_{allocated}=b\lceil L/b\rceil</annotation></semantics></math></p>
+<p>ceil
+表示向上取整，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>L</mi><mrow><mi>a</mi><mi>l</mi><mi>l</mi><mi>o</mi><mi>c</mi><mi>a</mi><mi>t</mi><mi>e</mi><mi>d</mi></mrow></msub><annotation encoding="application/x-tex">L_{allocated}</annotation></semantics></math>
+是已分配 token 槽位总数（不是显存字节数）。如果每 token 在本设备占用的
+KV 为 C 字节，则理想分配量约为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>L</mi><mrow><mi>a</mi><mi>l</mi><mi>l</mi><mi>o</mi><mi>c</mi><mi>a</mi><mi>t</mi><mi>e</mi><mi>d</mi></mrow></msub><mi>C</mi></mrow><annotation encoding="application/x-tex">L_{allocated}C</annotation></semantics></math>；例如每
+token 128 KiB，48 个槽位是 6 MiB，而预留 4096 个槽位是 512 MiB。</p>
 <p>单请求因尾块对齐浪费不足一个
 block（如果还有额外预留和状态，要另计）。这避免按最大长度占用全部内存，支持在服务中动态加入、完成请求以及回收
 block。</p>
