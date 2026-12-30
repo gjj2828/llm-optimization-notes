@@ -6,9 +6,15 @@ Transformer 的 FFN 通常占据大量参数和算力。如果把 FFN 的隐藏�
 
 ## 二、Router 如何选择专家？
 
-令 token 隐状态为 $x$，路由器产生专家分数 $r=W_rx$。经过 softmax 或 sigmoid 等实现定义的评分，再按 Top-K 选专家并组合结果：
+假设某层有 $E$ 个路由专家，token 隐状态为列向量 $x\in\mathbb R^D$。路由器权重 $W_r\in\mathbb R^{E\times D}$，得到 $r=W_rx$，即 $(E\times D)(D\times1)=E\times1$，每项是一个专家分数。
 
-$$y=\sum_{i\in\operatorname{TopK}(r)} g_i(x)E_i(x)$$
+对分数应用 softmax 或 sigmoid 等模型定义的评分，再选前 K 个专家并按模型规定的权重组合：
+
+$$y=\sum_{i\in\mathcal T} g_i(x)E_i(x),\qquad \mathcal T=\operatorname{TopK}(r,K)$$
+
+$i$ 是专家编号，$\mathcal T$ 为选中专家编号集合；$g_i(x)$ 是对应标量路由权重（有的模型对 Top-K 权重再归一化，有的使用 sigmoid 和其它缩放），$E_i(x)$ 是第 i 个专家的 D 维输出，最终 $y$ 仍为 D 维，便于残差连接。为简洁，上式以按原始分数排序来示意；实际路由可能对排名使用额外 bias。
+
+例如四个专家分数 [0.1,2.0,1.0,-0.2]，Top-2 选第 2、3 个。若在选中分数上做 softmax，权重约 0.731、0.269。若这两个专家输出分别为 [1,2]、[3,4]，那么加权结果约为 [1.538,2.538]。路由权重是随 token 动态计算的，而每个专家本身的 FFN 权重是训练得到的固定参数。
 
 $E_i$ 通常是 FFN；$g_i$ 为路由权重。部分架构还额外设置所有 token 都经过的共享专家。专家不是独立完整聊天模型，而是同一网络层中的可学习计算模块；也不保证专家对应人类定义的学科。
 
@@ -27,6 +33,8 @@ $E_i$ 通常是 FFN；$g_i$ 为路由权重。部分架构还额外设置所有 
 如果权重是 BF16，650M 裸权重约 1.3 GB；单 token 计算仅调用少量专家，但同一批次中不同 token 可能覆盖很多专家，权重仍需驻留或从别处调入。不能用“激活 30M”等价计算总显存。
 
 ## 四、Expert Parallelism 的数据流
+
+一个常见 SwiGLU 专家可用三次线性映射表示：门控和上投影分别是 $W_g,W_u\in\mathbb R^{F\times D}$，下投影 $W_d\in\mathbb R^{D\times F}$，F 是该专家 FFN 中间宽度。忽略 bias，参数约为 $3DF$；输出 $W_d(\mathrm{SiLU}(W_gx)\odot W_ux)$ 为 D 维；$\odot$ 是逐元素相乘。Top-K 节约的是只执行部分专家的 FFN，而不是缩短 token 历史。
 
 当专家分布在多张 GPU 上时，路由器得到目的专家，每个 rank 把对应 token hidden state 派发到存放目标专家的设备，通常是 all-to-all 通信。专家完成 FFN 后将输出交换回原 rank，按权重合并。Attention DP 和 EP 可共同让每张卡负责不同请求的 attention、共享全局专家组。
 

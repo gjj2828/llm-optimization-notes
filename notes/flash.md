@@ -8,15 +8,45 @@ FlashAttention 是 IO-aware 的精确 attention 算法：尽量在片上完成�
 
 ## 二、为什么普通分块看起来做不到？
 
+沿用 [MHA](mha.md) 的行向量约定：单头 Q/K 为 $L\times d$、V 为 $L\times d_v$，分数矩阵 S 为 $L\times L$，其中每项 $S_{ij}$ 为 query i 对 key j 的缩放点积。FlashAttention 对 Q/K/V 行进行分块，算法仍等价于 $O=\mathrm{softmax}_{row}(S+M)V$，M 是 mask；输出仍为 $L\times d_v$。
+
 矩阵乘法本身可以分块，但 softmax 需要所有 key 的最大值和分母。如果分块单独 softmax 再拼起来，就是错误结果。比如两块分数分别为 [2,1] 和 [10,0]，第一块内部最大是 2，第二块是 10；整体权重必须主要落在 10。
 
-关键是在线 softmax。对当前 query，维护已处理部分的最大值 $m$、归一化分母 $\ell$、加权 value 累积 $z$。新块分数为 $s_j$：
+关键是 **Online Softmax（在线 softmax）**。固定一个 query，设已处理的历史位置集合为 $\mathcal P$，其中位置 j 的缩放分数为 $s_j$、Value 为 $v_j\in\mathbb R^{d_v}$。稳定 softmax 通常减去最大分数，避免 exp 溢出，因此定义三份状态：
+
+$$m=\max_{j\in\mathcal P}s_j,\quad \ell=\sum_{j\in\mathcal P}e^{s_j-m},\quad z=\sum_{j\in\mathcal P}e^{s_j-m}v_j$$
+
+| 符号 | 形状、含义 |
+|---|---|
+| $m$ | 标量，已处理分数的最大值 |
+| $\ell$（小写 ell） | 标量，减去 m 后指数的和（softmax 分母） |
+| $z$ | $d_v$ 维向量，尚未除以分母的加权 value 累积 |
+| $m',\ell',z'$ | 加入新块后的对应状态 |
+| $o$ | 最终 $d_v$ 维输出，$z/\ell$ |
+
+初始化为空状态 $m=-\infty,\ell=0,z=0$；实际首次处理含可见位置的块时直接初始化，完全遮蔽的块可以跳过。新块分数为 $s_j$：
 
 $$m'=\max(m,\max_j s_j)$$
 $$\ell'=e^{m-m'}\ell+\sum_j e^{s_j-m'}$$
 $$z'=e^{m-m'}z+\sum_j e^{s_j-m'}v_j$$
 
-处理所有块后 $o=z/\ell$。旧结果会按新的最大值缩放，因此虽分块求值，数学上仍得到整体 softmax。浮点运算顺序可能略有区别。
+为什么旧状态需要乘 $e^{m-m'}$？因为加入新块后最大值可能变大，所有先前的指数应该改用新基准：
+
+$$e^{s_j-m'}=e^{s_j-m}e^{m-m'}$$
+
+把这个等式分别代入已处理位置的分母与加权累积之和，就得到上面两条更新公式。无需再读取旧 score。末尾 $o=z/\ell$ 与整体 softmax 加权求和数学等价（实际浮点舍入可略有区别）。
+
+### 手算一个两块例子
+
+第一块分数 [2,1]，对应 V=[1,3]（为方便取 $d_v=1$）。处理完第一块：m=2，$\ell=1+e^{-1}\approx1.367879$，$z=1+3e^{-1}\approx2.103638$。
+
+第二块分数 [3,0]，对应 V=[5,7]。新最大值 m'=3，旧状态都乘 $e^{-1}$，新块贡献为 [1,$e^{-3}$]：
+
+$$\ell'=e^{-1}(1+e^{-1})+1+e^{-3}\approx1.553002$$
+
+$$z'=e^{-1}(1+3e^{-1})+5+7e^{-3}\approx6.122396$$
+
+输出约为 3.942，等同于直接对 [2,1,3,0] 做一次 softmax，再加权 [1,3,5,7]。注意最终输出只除一次总分母，而非把每块的归一化输出直接相加。
 
 ## 三、GPU 实现的关键
 
@@ -41,7 +71,7 @@ FlashAttention 避免显式持久写出该矩阵，但不是 O(L) FLOPs：对于
 
 Prefill 有很多 query，可以在 tile 内复用 K/V；decode 通常只有很少 query，主要瓶颈可能是读取历史 KV/权重，尤其低 batch。专门的 decode kernel（例如 split-K 类分割再归约）会更关注带宽、并行度和工作量平衡。
 
-FlashAttention 不等于 FlashDecoding 的所有实现，也不是随便把 kernel 名称改掉就加速。注意头数、GQA/MLA 缓存布局、硬件、dropout/casual mask 等支持。
+FlashAttention 不等于 FlashDecoding 的所有实现，也不是随便把 kernel 名称改掉就加速。注意头数、GQA/MLA 缓存布局、硬件、dropout/causal mask 等支持。
 
 ## 六、能跟什么技术叠加？
 

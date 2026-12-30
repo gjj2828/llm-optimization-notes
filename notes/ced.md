@@ -10,6 +10,8 @@ CED（Causal Encoder–Decoder）是 DeepSeek-V4.1-Flash 为这种场景采用�
 
 以该报告的 40 层为例，前 20 层 causal encoder，后 20 层 decoder。encoder 使用因果注意力，以适用于逐 token 推理。decoder 的 Full 模式全局主 KV 可以由 encoder 的输出计算，后续层复用同一份全局 KV，而非依赖已经完整走过 decoder 前面每层的历史隐状态。
 
+具体区分三种表示：每个 prompt token 首先产生 encoder 的最后隐藏向量（设维度 D），全局缓存生产层再把这些向量投影/压缩成其需要的主 KV；普通 decoder 后续使用这些预先建立的全局缓存，与自己的当前 Query 做注意力。这里的 encoder 输出不是词向量，也不是把原文本直接交给 decoder。对于不需要建立局部 SWA 状态的大多数历史位置，不必逐层生成完整 decoder 隐状态。
+
 因此对大部分 prompt token，不必执行所有 decoder 层的完整 attention/FFN，只需把 encoder 层的表示提供给 decoder 全局 KV 构建过程。最后附近的 token 仍须执行相应 decoder 路径以构造其局部 SWA KV。
 
 ## 三、Prefill 和 Decode 分别怎么走？
@@ -32,6 +34,8 @@ CED（Causal Encoder–Decoder）是 DeepSeek-V4.1-Flash 为这种场景采用�
 |---|---:|
 | prefill/decode 都激活 16B | 1,616,000 |
 | CED prefill 8B、decode 16B | 816,000 |
+
+表中 B 是 billion（十亿参数），不是 batch size。具体计算：普通路径为 $(100000+1000)\times16=1616000$；CED 为 $100000\times8+1000\times16=816000$，即剩余约 50.5% 的示意线性层算量。这个例子说明输入占比为什么重要：假如输入和输出各 1000 token，相同比较会变为 32000 对 24000，只剩 75%。
 
 实际端到端比例不应直接取 2 倍，因为 attention、索引、通信、窗口 replay、MoE 路由和批次形状都有影响。
 

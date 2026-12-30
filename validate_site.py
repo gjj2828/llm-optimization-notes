@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 import re
+import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
@@ -84,7 +85,11 @@ def main():
     diagrams = list((DIST / "diagrams").glob("*.svg"))
     assert diagrams, "No SVG diagrams"
     for svg in diagrams:
-        ElementTree.parse(svg)
+        root = ElementTree.parse(svg).getroot()
+        # Diagram text should not rely on combining/superscript glyphs from rare fonts.
+        for label in root.iter("{http://www.w3.org/2000/svg}text"):
+            content = "".join(label.itertext())
+            assert not any(unicodedata.category(ch) in {"Lm", "Mn"} or 0x2070 <= ord(ch) <= 0x209F for ch in content), f"Font-sensitive diagram notation: {svg.name}: {content}"
     print(f"OK: {len(pages)} HTML pages, {len(diagrams)} SVG diagrams, "
           f"{sum(p.formulas for p in pages.values())} MathML formulas; local links valid")
 

@@ -48,12 +48,29 @@ scale），池化后约为 18 B/token/layer。</p>
 <p>相比之下，M4 单个主 KV token 纯 payload 256 B/layer。若 1,000,000
 token、68 层，索引约 1.224 GB，主历史约 17.408
 GB；这只是逻辑数据估算，真正驻留容量依分片、量化、固定缓存区和请求数变化。</p>
+<p>注意 GB 表示十进制
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mn>10</mn><mn>9</mn></msup><annotation encoding="application/x-tex">10^9</annotation></semantics></math>
+字节，GiB 表示
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mn>2</mn><mn>30</mn></msup><annotation encoding="application/x-tex">2^{30}</annotation></semantics></math>
+字节。池化索引中每 4 token 共用一个 72 B key（因此每 token 18 B），主 KV
+每 token 256 B，16 token 合为一个 4096 B 页。4 KiB
+是一次对齐读的载荷，不代表 SSD
+只用这一点物理空间，也不包括读写元数据。</p>
 <p>目标层
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>ℓ</mo><annotation encoding="application/x-tex">\ell</annotation></semantics></math>
 的索引从第
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>ℓ</mo><mo>−</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">\ell-2</annotation></semantics></math>
 层 attention 后触发。一个充分的调度条件为：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>T</mi><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">l</mi></mrow></msub><mo>≤</mo><msub><mi>T</mi><mrow><mi mathvariant="normal">M</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">E</mi><mo mathvariant="normal">,</mo><mo mathvariant="normal">ℓ</mo><mo mathvariant="normal">−</mo><mn mathvariant="normal">2</mn></mrow></msub><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>T</mi><mrow><mi mathvariant="normal">f</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">c</mi><mi mathvariant="normal">h</mi></mrow></msub><mo>≤</mo><msub><mi>T</mi><mrow><mi mathvariant="normal">l</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">y</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">r</mi><mo mathvariant="normal">,</mo><mo mathvariant="normal">ℓ</mo><mo mathvariant="normal">−</mo><mn mathvariant="normal">1</mn></mrow></msub></mrow><annotation encoding="application/x-tex">T_{\mathrm{sel}}\le T_{\mathrm{MoE,\ell-2}},\qquad T_{\mathrm{fetch}}\le T_{\mathrm{layer,\ell-1}}</annotation></semantics></math></p>
+<p>符号中
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>ℓ</mo><annotation encoding="application/x-tex">\ell</annotation></semantics></math>
+是当前目标层编号，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>T</mi><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">l</mi></mrow></msub><annotation encoding="application/x-tex">T_{\mathrm{sel}}</annotation></semantics></math>
+是计算索引并选块的时长，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>T</mi><mrow><mi mathvariant="normal">f</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">c</mi><mi mathvariant="normal">h</mi></mrow></msub><annotation encoding="application/x-tex">T_{\mathrm{fetch}}</annotation></semantics></math>
+是取得缺失块的时长；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>T</mi><mrow><mi mathvariant="normal">M</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">E</mi><mo mathvariant="normal">,</mo><mo mathvariant="normal">ℓ</mo><mo mathvariant="normal">−</mo><mn mathvariant="normal">2</mn></mrow></msub><annotation encoding="application/x-tex">T_{\mathrm{MoE,\ell-2}}</annotation></semantics></math>
+是前两层位置的 MoE
+计算时间，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>T</mi><mrow><mi mathvariant="normal">l</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">y</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">r</mi><mo mathvariant="normal">,</mo><mo mathvariant="normal">ℓ</mo><mo mathvariant="normal">−</mo><mn mathvariant="normal">1</mn></mrow></msub><annotation encoding="application/x-tex">T_{\mathrm{layer,\ell-1}}</annotation></semantics></math>
+是前一层的计算窗口。两个不等式分别要求“选块”和“取块”赶在它们对应的计算阶段结束之前完成。它是足够条件，不是强制每次准确等于窗口；若某次取块晚了
+30 微秒，主注意力仍要等数据就绪。</p>
 <p>例如前段 MoE 可提供 100 微秒、下一层可提供 180
 微秒的示例窗口，若选择用 80 微秒、预取用 150
 微秒，两者都有余量；若预取超过可用时间，仍必须等待。延迟的优化不是遗漏数据，而是减少实际等待。</p>
@@ -90,6 +107,12 @@ decode。全局池能把空间从冷层、短请求转给热点层和长请求�
 个去重后的历史块、命中率
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>h</mi><annotation encoding="application/x-tex">h</annotation></semantics></math>，理想情况下：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>N</mi><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">d</mi></mrow></msub><mo>=</mo><mi>U</mi><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>−</mo><mi>h</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>D</mi><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">d</mi></mrow></msub><mo>=</mo><mn>4096</mn><mi>U</mi><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>−</mo><mi>h</mi><mo stretchy="true" form="postfix">)</mo></mrow><mspace width="0.222em"></mspace><mtext mathvariant="normal">bytes</mtext></mrow><annotation encoding="application/x-tex">N_{\mathrm{read}}=U(1-h),\qquad D_{\mathrm{read}}=4096U(1-h)\ \text{bytes}</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>N</mi><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">d</mi></mrow></msub><annotation encoding="application/x-tex">N_{\mathrm{read}}</annotation></semantics></math>
+是需真正发出的缺失块读次数（简化不考虑请求合并等低层细节），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>D</mi><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">d</mi></mrow></msub><annotation encoding="application/x-tex">D_{\mathrm{read}}</annotation></semantics></math>
+是总数据量；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>h</mi><annotation encoding="application/x-tex">h</annotation></semantics></math>
+用 0 到 1 的小数表示命中率，不能直接代入 90。IOPS（Input/Output
+Operations Per Second，每秒 I/O
+次数）决定小块访问在高并发下是否及时，顺序读带宽高并不保证随机读延迟低。</p>
 <p>假设 1,000 个待访问块、90% 命中，则只需读 100 个 4 KiB 块，即 400
 KiB；如果命中率掉到 50%，将变成 2,000 KiB。该算例说明缓存策略和 I/O
 带宽约束的关系，不是实测。</p>

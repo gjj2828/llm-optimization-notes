@@ -18,6 +18,8 @@ PagedAttention 来自 vLLM 的服务系统设计，类比操作系统虚拟内�
 
 $$\text{logical block}=\lfloor t/b\rfloor,\quad\text{offset}=t\bmod b$$
 
+这里 $t$ 为序列中的 token 下标（从 0 开始），$b=16$ 为每个块容纳的 token 数，floor 表示向下取整，mod 表示整除后的余数。例如 t=35：逻辑块号为 2，块内偏移为 3；查询该请求的 block table 第 2 项，得到 P12，再读取 P12 内第 3 个位置。逻辑块的编号不等于物理显存地址。
+
 其中 $b$ 是块的 token 容量。内核通过 block table 找到物理地址，再按 offset 读取该层的 KV。
 
 ## 三、怎样减少浪费？
@@ -25,6 +27,8 @@ $$\text{logical block}=\lfloor t/b\rfloor,\quad\text{offset}=t\bmod b$$
 如果请求最大允许 4,096 token，却只用了 40 token，以 16 token 块为例，只占 48 token 的 cache 容量，而不是 4,096。最后一块未使用位置为 8。一个长度 $L$ 的请求分配量约为：
 
 $$L_{allocated}=b\lceil L/b\rceil$$
+
+ceil 表示向上取整，$L_{allocated}$ 是已分配 token 槽位总数（不是显存字节数）。如果每 token 在本设备占用的 KV 为 C 字节，则理想分配量约为 $L_{allocated}C$；例如每 token 128 KiB，48 个槽位是 6 MiB，而预留 4096 个槽位是 512 MiB。
 
 单请求因尾块对齐浪费不足一个 block（如果还有额外预留和状态，要另计）。这避免按最大长度占用全部内存，支持在服务中动态加入、完成请求以及回收 block。
 

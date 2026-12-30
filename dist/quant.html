@@ -11,19 +11,44 @@ alt="实数映射到低精度编码、scale 与计算路径" />
 与计算路径</figcaption>
 </figure>
 <h2 id="section-2">二、整数均匀量化最直观的公式</h2>
-<p>以每组对称 INT4（演示范围 -7 到 7）为例，令最大绝对值
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>a</mi><mo>=</mo><mo>max</mo><mrow><mo stretchy="true" form="prefix">|</mo><mi>x</mi><mo stretchy="true" form="postfix">|</mo></mrow></mrow><annotation encoding="application/x-tex">a=\max|x|</annotation></semantics></math>，scale
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mo>=</mo><mi>a</mi><mi>/</mi><mn>7</mn></mrow><annotation encoding="application/x-tex">s=a/7</annotation></semantics></math>：</p>
+<p>以每组对称 INT4（演示范围 -7 到 7）为例。令一组有 N 个原始浮点值
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi><mo>=</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>x</mi><mn>1</mn></msub><mo>,</mo><mi>…</mi><mo>,</mo><msub><mi>x</mi><mi>N</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">x=(x_1,\ldots,x_N)</annotation></semantics></math>，最大绝对值
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>a</mi><mo>=</mo><msub><mo>max</mo><mi>j</mi></msub><mrow><mo stretchy="true" form="prefix">|</mo><msub><mi>x</mi><mi>j</mi></msub><mo stretchy="true" form="postfix">|</mo></mrow></mrow><annotation encoding="application/x-tex">a=\max_j|x_j|</annotation></semantics></math>，量化尺度（scale）<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mo>=</mo><mi>a</mi><mi>/</mi><mn>7</mn></mrow><annotation encoding="application/x-tex">s=a/7</annotation></semantics></math>（若整组为
+0 则使用非零的约定尺度并编码为 0）。每个
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>x</mi><mi>j</mi></msub><annotation encoding="application/x-tex">x_j</annotation></semantics></math>
+除以 s 并取整得到整数编码
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>q</mi><mi>j</mi></msub><annotation encoding="application/x-tex">q_j</annotation></semantics></math>，clip
+将超范围值截断；反量化后的近似值记为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mi>x</mi><mo accent="true">̂</mo></mover><mi>j</mi></msub><annotation encoding="application/x-tex">\hat x_j</annotation></semantics></math>。同组共享一个
+s：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>=</mo><mrow><mi mathvariant="normal">c</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">p</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">u</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mi>/</mi><mi>s</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mi>−</mi><mn>7</mn><mo>,</mo><mn>7</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="1.0em"></mspace><mover><mi>x</mi><mo accent="true">̂</mo></mover><mo>=</mo><mi>s</mi><mi>q</mi></mrow><annotation encoding="application/x-tex">q=\mathrm{clip}(\mathrm{round}(x/s),-7,7),\quad \hat x=sq</annotation></semantics></math></p>
 <p>如一组数值 [-1.4,-0.5,0.3,1.8]，取
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mo>=</mo><mn>1.8</mn><mi>/</mi><mn>7</mn><mo>≈</mo><mn>0.2571</mn></mrow><annotation encoding="application/x-tex">s=1.8/7\approx0.2571</annotation></semantics></math>，量化结果约为
 [-5,-2,1,7]，重构约 [-1.286,-0.514,0.257,1.8]。不同范围、zero
 point、四舍五入规则会改变误差。</p>
+<p>更具体看
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi><mo>=</mo><mi>−</mi><mn>1.4</mn></mrow><annotation encoding="application/x-tex">x=-1.4</annotation></semantics></math>：除以
+s 得约 -5.44，四舍五入到 -5，重构
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>−</mi><mn>5</mn><mi>s</mi><mo>≈</mo><mi>−</mi><mn>1.286</mn></mrow><annotation encoding="application/x-tex">-5s\approx-1.286</annotation></semantics></math>，误差约
++0.114。只有恰好落在量化网格上的数据才能精确还原。在没有截断且采用最近舍入时，最大绝对舍入误差不超过
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mi>/</mi><mn>2</mn></mrow><annotation encoding="application/x-tex">s/2</annotation></semantics></math>；数值范围或
+scale 太大时，小值更容易被舍入成 0。采用更小 group size
+可使用更贴合局部数据的尺度，但 scale 信息占用更多。</p>
 <p>这里的 scale 是额外信息。FP8/FP4
 使用浮点码表及不同指数/尾数，对小值与大值的表达不均匀，也常结合块级
 scale，不是简单的整数均匀格点。</p>
 <h2 id="section-3">三、权重大小如何算？</h2>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>M</mi><mrow><mi>w</mi><mi>e</mi><mi>i</mi><mi>g</mi><mi>h</mi><mi>t</mi><mo>,</mo><mi>r</mi><mi>a</mi><mi>w</mi></mrow></msub><mo>=</mo><mi>P</mi><mfrac><mrow><mi>b</mi><mi>i</mi><mi>t</mi></mrow><mn>8</mn></mfrac></mrow><annotation encoding="application/x-tex">M_{weight,raw}=P\frac{bit}{8}</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>P</mi><annotation encoding="application/x-tex">P</annotation></semantics></math>
+是参数个数（例如 70B 指
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>70</mn><mo>×</mo><msup><mn>10</mn><mn>9</mn></msup></mrow><annotation encoding="application/x-tex">70\times10^9</annotation></semantics></math>
+个），bit 为一个参数的存储位数，除以 8 将 bit 转成
+byte；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>M</mi><mrow><mi mathvariant="normal">w</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">g</mi><mi mathvariant="normal">h</mi><mi mathvariant="normal">t</mi><mo mathvariant="normal">,</mo><mi mathvariant="normal">r</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">w</mi></mrow></msub><annotation encoding="application/x-tex">M_{\mathrm{weight,raw}}</annotation></semantics></math>
+是裸权重字节数。GB 按
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mn>10</mn><mn>9</mn></msup><annotation encoding="application/x-tex">10^9</annotation></semantics></math>
+B，GiB 按
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mn>2</mn><mn>30</mn></msup><annotation encoding="application/x-tex">2^{30}</annotation></semantics></math>
+B。</p>
 <div class="article-table"><table>
 <thead>
 <tr class="header">
@@ -69,6 +94,16 @@ scale；代价是运行时量化与数据流开销。</li>
 时可能按需反量化。对超长上下文非常有效，但要关注不同层和分布的精度。</li>
 </ul>
 <h2 id="section-5">五、精度越低是否越快？</h2>
+<p>对一层线性映射
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Y</mi><mo>=</mo><mi>X</mi><mi>W</mi></mrow><annotation encoding="application/x-tex">Y=XW</annotation></semantics></math>，若
+X 形状
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>D</mi></mrow><annotation encoding="application/x-tex">L\times D</annotation></semantics></math>、W
+形状
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>D</mi><mo>×</mo><mi>M</mi></mrow><annotation encoding="application/x-tex">D\times M</annotation></semantics></math>，W4A16
+将 W 存成 INT4/FP4 等低位编码，但 X 仍是 16 位。计算时可先在 kernel
+内将一组权重按 scale 解码后做 16 位乘加，结果 Y 形状仍为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>M</mi></mrow><annotation encoding="application/x-tex">L\times M</annotation></semantics></math>。W8A8/FP8
+则可能让激活也进入硬件低精度矩阵乘法单元。</p>
 <p>不是。W4A16 可能只降低权重读取量，GEMM 仍在 BF16
 执行，需要反量化；GPU 原生支持的低精度计算可提升理论 TOPS，但
 packing、scale、对齐、内核支持和矩阵形状决定实际收益。大 batch

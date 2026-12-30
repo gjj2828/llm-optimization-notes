@@ -14,9 +14,13 @@ GQA（Grouped-Query Attention，分组查询注意力）于 2023 年提出：让
 | MQA | 32 | 1 | 32 个 Q head |
 | GQA | 32 | 8 | 4 个 Q head |
 
-对 GQA，若 $H_q$ 能被 $H_{kv}$ 整除，分组大小 $g=H_q/H_{kv}$。Q head $i$ 使用 KV head $\lfloor i/g\rfloor$（从 0 开始）。
+令 $H_q$ 为 Query head 数、$H_{kv}$ 为 KV head 数，$L$ 为序列中的 token 数、$d$ 为等维 Q/K/V 的每头维度。对 GQA，若 $H_q$ 能被 $H_{kv}$ 整除，分组大小 $g=H_q/H_{kv}$。Q head $i$ 使用 KV head $\lfloor i/g\rfloor$（从 0 开始）。
 
-$$O_i=\mathrm{softmax}\left(\frac{Q_iK_{\lfloor i/g\rfloor}^T}{\sqrt d}\right)V_{\lfloor i/g\rfloor}$$
+例如 32 Q heads、8 KV heads，g=4；Q head 0–3 读 KV head 0，4–7 读 KV head 1，依次类推。一般记当前 KV 组号为 $j=\lfloor i/g\rfloor$，floor 为向下取整。
+
+$$S_i=\frac{Q_iK_j^T}{\sqrt d}+M,\qquad A_i=\mathrm{softmax}_{row}(S_i),\qquad O_i=A_iV_j$$
+
+这里 $Q_i$、$K_j$、$V_j$ 都是 $L\times d$，$M$ 为因果掩码（未来位置设为负无穷），$S_i,A_i$ 均是 $L\times L$；$O_i$ 是 $L\times d$。组号 j 表示第几组 KV，不是被读取的历史位置。
 
 同一组的多个 Q head **仍有各自的 Q 和注意力权重**。即使 key 相同，不同 Q 产生的分数与输出可以不同。
 
@@ -40,7 +44,7 @@ $$\frac{M_{GQA}}{M_{MHA}}=\frac{H_{kv}}{H_q}$$
 
 设输入 $X$ 为 $L\times D$（省略 batch），投影矩阵 $W_Q\in\mathbb R^{D\times(H_qd)}$，$W_K,W_V\in\mathbb R^{D\times(H_{kv}d)}$。例如 $D=4096,H_q=32,H_{kv}=8,d=128$，则 $W_Q$ 为 $4096\times4096$，$W_K,W_V$ 各为 $4096\times1024$，$W_O$ 仍为 $4096\times4096$。
 
-带 batch 的投影后 Q shape 为 $[B,L,H_q,d]$；K 和 V shape 为 $[B,L,H_{kv},d]$。每个 Q head 各自产生 $L\times L$ 注意力权重和 $L\times d$ 输出，拼接后再通过输出投影恢复为 $L\times D$。生产级实现应让 kernel 直接处理不同 Q/KV 头数，不要为了方便把 KV cache 永久扩展为相同头数，否则会失去缓存优势。
+$B$ 为批次序列数，$D$ 为模型 hidden size。带 batch 的投影后 Q shape 为 $[B,L,H_q,d]$；K 和 V shape 为 $[B,L,H_{kv},d]$。每个 Q head 各自产生 $L\times L$ 注意力权重和 $L\times d$ 输出，拼接后再通过输出投影恢复为 $L\times D$。生产级实现应让 kernel 直接处理不同 Q/KV 头数，不要为了方便把 KV cache 永久扩展为相同头数，否则会失去缓存优势。
 
 Q/O 投影基本保持原来的宽度，K/V 投影权重和结果张量缩小。完整 attention 的 Q-K 配对仍有 $H_q L^2$ 的量级。优化收益主要来自缓存、读取以及更小的 K/V 投影与相关开销。
 

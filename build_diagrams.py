@@ -32,7 +32,7 @@ o=SVG('mha','MHA：从相似度到内容聚合',280)
 o.box(30,92,100,82,['输入 X','L × D']); 
 for i,(txt,col) in enumerate([('Q：查询',BLUE),('K：索引',BLUE),('V：内容',GOLD)]):
  yy=57+i*71;o.box(182,yy,135,52,txt,col);o.path(f'M130 133 L152 133 L152 {yy+26} L178 {yy+26}')
-o.box(369,74,160,69,['QKᵀ + Mask','Softmax'],GREEN);o.path('M317 83 L340 83 L340 93 L365 93');o.path('M317 154 L340 154 L340 126 L365 126')
+o.box(369,74,160,69,['QK^T + Mask','Softmax'],GREEN);o.path('M317 83 L340 83 L340 93 L365 93');o.path('M317 154 L340 154 L340 126 L365 126')
 o.box(584,99,148,70,['加权求和','Attention O'],GREEN);o.line(529,109,580,128);o.path('M317 225 L552 225 L552 151 L580 151');o.text(380,260,'各个 head 可并行，最后拼接并映射回隐藏维度',16,MUT);o.done()
 # MQA: shared K/V, independently computed attention per head
 o=SVG('mqa','MQA：共享 K/V，不共享注意力权重',350,500)
@@ -235,7 +235,7 @@ o.text(715,252,'重新提议',16,MUT,True,'end');o.text(380,301,'错误位置后
 flow('pd','P/D 分离：两个异构资源池独立调度',[['请求','Prompt'],['Prefill 池','并行处理输入'],['KV Transfer','网络 / 显存'],['Decode 池','连续 batch'],['流式输出']],'TTFT 关心首 token；TPOT 关心持续生成')
 # Parallel
 o=SVG('parallel','并行模式：拆不同轴，而不是同一种多 GPU',360)
-labels=[('DP','请求 A → GPU 0','请求 B → GPU 1'),('TP','同一矩阵 W₀','同一矩阵 W₁'),('PP','Layer 0–19','Layer 20–39'),('EP','专家子集 A','专家子集 B'),('CP','Token 0–L/2','Token L/2–L')]
+labels=[('DP','请求 A → GPU 0','请求 B → GPU 1'),('TP','同一矩阵 W0','同一矩阵 W1'),('PP','Layer 0–19','Layer 20–39'),('EP','专家子集 A','专家子集 B'),('CP','Token 0–L/2','Token L/2–L')]
 for i,(a,b,c) in enumerate(labels):
  y=51+i*57;o.text(25,y+22,a,18,INK,True,'start');o.box(112,y,267,43,b,BLUE);o.box(463,y,267,43,c,GREEN)
  if i>0:o.line(379,y+21,459,y+21,True,TEAL)

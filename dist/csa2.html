@@ -43,12 +43,39 @@ Cache。</li>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mi>t</mi><mi>t</mi><mi>e</mi><mi>n</mi><mi>t</mi><mi>i</mi><mi>o</mi><mi>n</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mi>S</mi><mi>o</mi><mi>f</mi><mi>t</mi><mi>m</mi><mi>a</mi><mi>x</mi><mrow><mo stretchy="true" form="prefix">(</mo><mfrac><mrow><mi>Q</mi><msup><mi>K</mi><mi>T</mi></msup></mrow><msqrt><mi>d</mi></msqrt></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><mi>V</mi></mrow><annotation encoding="application/x-tex">
 Attention(Q,K,V)=Softmax\left(\frac{QK^T}{\sqrt{d}}\right)V
 </annotation></semantics></math></p>
+<p>这里先沿用 MHA
+的行向量约定，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi></mrow><annotation encoding="application/x-tex">Q,K,V</annotation></semantics></math>
+分别为查询、键、值。对于单个 head，L 个 query/token 的 Q 和 K 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>d</mi></mrow><annotation encoding="application/x-tex">L\times d</annotation></semantics></math>，V
+为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><msub><mi>d</mi><mi>v</mi></msub></mrow><annotation encoding="application/x-tex">L\times d_v</annotation></semantics></math>；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>d</mi><annotation encoding="application/x-tex">d</annotation></semantics></math>
+是 Q/K
+的每头维度，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>v</mi></msub><annotation encoding="application/x-tex">d_v</annotation></semantics></math>
+是 V
+维度。<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Q</mi><msup><mi>K</mi><mi>T</mi></msup></mrow><annotation encoding="application/x-tex">QK^T</annotation></semantics></math>
+形状为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>L</mi></mrow><annotation encoding="application/x-tex">L\times L</annotation></semantics></math>，softmax
+沿每行的可见位置进行，输出形状为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><msub><mi>d</mi><mi>v</mi></msub></mrow><annotation encoding="application/x-tex">L\times d_v</annotation></semantics></math>。详细推导可参见
+<a href="mha.html">MHA</a>。</p>
 <p>假设上下文长度为
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>。</p>
 <p>对于一个新生成的 Token，它需要与之前的所有 Token 进行 Attention：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>O</mi><mi>t</mi></msub><mo>=</mo><mi>A</mi><mi>t</mi><mi>t</mi><mi>e</mi><mi>n</mi><mi>t</mi><mi>i</mi><mi>o</mi><mi>n</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>Q</mi><mi>t</mi></msub><mo>,</mo><msub><mi>K</mi><mrow><mn>1</mn><mo>:</mo><mi>t</mi></mrow></msub><mo>,</mo><msub><mi>V</mi><mrow><mn>1</mn><mo>:</mo><mi>t</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
 O_t=Attention(Q_t,K_{1:t},V_{1:t})
 </annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+是当前 Query 的 token
+位置，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>K</mi><mrow><mn>1</mn><mo>:</mo><mi>t</mi></mrow></msub><mo>,</mo><msub><mi>V</mi><mrow><mn>1</mn><mo>:</mo><mi>t</mi></mrow></msub></mrow><annotation encoding="application/x-tex">K_{1:t},V_{1:t}</annotation></semantics></math>
+表示位置 1 到 t 的历史 K/V（包含当前已输入
+token），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>Q</mi><mi>t</mi></msub><annotation encoding="application/x-tex">Q_t</annotation></semantics></math>
+为当前查询，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>O</mi><mi>t</mi></msub><annotation encoding="application/x-tex">O_t</annotation></semantics></math>
+为当前位置的注意力输出。Decode 每个 head 的 Query 形状为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><mi>d</mi></mrow><annotation encoding="application/x-tex">1\times d</annotation></semantics></math>、历史
+K 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi><mo>×</mo><mi>d</mi></mrow><annotation encoding="application/x-tex">t\times d</annotation></semantics></math>，所以分数矩阵是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><mi>t</mi></mrow><annotation encoding="application/x-tex">1\times t</annotation></semantics></math>，不是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi><mo>×</mo><mi>t</mi></mrow><annotation encoding="application/x-tex">t\times t</annotation></semantics></math>。</p>
 <p>也就是说，每生成一个 Token，都需要读取整个历史 KV Cache。</p>
 <p>例如：</p>
 <div class="article-table"><table>
@@ -178,14 +205,19 @@ gate 聚合投影值，图中以相邻位置分组作直观示意。</p>
 <p><strong>根据当前 Query，从历史压缩 KV 中找出最值得关注的 Top-K
 条目。</strong></p>
 <p>其基本过程可以抽象为：</p>
-<p>首先产生索引器的 Query：</p>
-<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>Q</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi></mrow></msub><annotation encoding="application/x-tex">
-Q_{idx}
-</annotation></semantics></math></p>
-<p>再通过压缩后的主 KV 生成索引器的 Key：</p>
-<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>K</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi></mrow></msub><annotation encoding="application/x-tex">
-K_{idx}
-</annotation></semantics></math></p>
+<p>首先产生索引器的 Query
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>Q</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi></mrow></msub><annotation encoding="application/x-tex">Q_{idx}</annotation></semantics></math>（idx
+是 index 的缩写）：由当前 token 的隐状态投影得到。它和主 Attention 的
+Query 使用不同的投影。</p>
+<p>再由压缩后的主 KV 投影得到索引器的 Key
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>K</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi></mrow></msub><annotation encoding="application/x-tex">K_{idx}</annotation></semantics></math>。假设当前有
+M 个可见主条目，每个索引 Key 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>I</mi></msub><annotation encoding="application/x-tex">d_I</annotation></semantics></math>
+维，则索引 Key 矩阵形状为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>M</mi><mo>×</mo><msub><mi>d</mi><mi>I</mi></msub></mrow><annotation encoding="application/x-tex">M\times d_I</annotation></semantics></math>；若有
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mi>I</mi></msub><annotation encoding="application/x-tex">H_I</annotation></semantics></math>
+个索引 Query heads，则当前索引 Q 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>I</mi></msub><mo>×</mo><msub><mi>d</mi><mi>I</mi></msub></mrow><annotation encoding="application/x-tex">H_I\times d_I</annotation></semantics></math>。这里的符号为便于推导的通用写法，不是具体模型参数。</p>
 <p>然后计算相关性分数：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>S</mi><mi>j</mi></msub><mo>=</mo><mi>S</mi><mi>c</mi><mi>o</mi><mi>r</mi><mi>e</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>Q</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi></mrow></msub><mo>,</mo><msub><mi>K</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi><mo>,</mo><mi>j</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
 S_j=Score(Q_{idx},K_{idx,j})
@@ -194,6 +226,18 @@ S_j=Score(Q_{idx},K_{idx,j})
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>I</mi><mo>=</mo><mi>T</mi><mi>o</mi><mi>p</mi><mi>K</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>S</mi><mo>,</mo><mi>K</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
 I=TopK(S,K)
 </annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>j</mi><annotation encoding="application/x-tex">j</annotation></semantics></math>
+是压缩条目编号，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>K</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi><mo>,</mo><mi>j</mi></mrow></msub><annotation encoding="application/x-tex">K_{idx,j}</annotation></semantics></math>
+是其索引
+key，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>S</mi><mi>j</mi></msub><annotation encoding="application/x-tex">S_j</annotation></semantics></math>
+为该条目的标量相关性分数（内部可组合多个索引头结果）。<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>S</mi><annotation encoding="application/x-tex">S</annotation></semantics></math>
+是全体分数构成的长度 M
+的向量；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>I</mi><annotation encoding="application/x-tex">I</annotation></semantics></math>
+为所选条目编号集合；这里的
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>K</mi><annotation encoding="application/x-tex">K</annotation></semantics></math>
+是 Top-K 预算，并非 Key 矩阵。举例，索引分数 [0.1,3.2,0.7,2.4]，Top-2
+返回位置 {2,4}，而不是返回数值 {3.2,2.4}。主 Attention
+将读取这两个主条目的真实表示并重新计算自己的 softmax。</p>
 <p>例如，假设：</p>
 <ul>
 <li>原始上下文：1M Token</li>
@@ -225,12 +269,18 @@ alt="Top-K 历史与近期 SWA 一起参与主注意力" />
 一起参与主注意力</figcaption>
 </figure>
 <p>可以抽象表示为：</p>
-<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>O</mi><mi>t</mi></msub><mo>=</mo><mi>A</mi><mi>t</mi><mi>t</mi><mi>e</mi><mi>n</mi><mi>t</mi><mi>i</mi><mi>o</mi><mi>n</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>Q</mi><mi>t</mi></msub><mo>,</mo><mi>K</mi><msub><mi>V</mi><mrow><mi>T</mi><mi>o</mi><mi>p</mi><mi>K</mi></mrow></msub><mo>∪</mo><mi>K</mi><msub><mi>V</mi><mrow><mi>S</mi><mi>W</mi><mi>A</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>O</mi><mi>t</mi></msub><mo>=</mo><mi>A</mi><mi>t</mi><mi>t</mi><mi>e</mi><mi>n</mi><mi>t</mi><mi>i</mi><mi>o</mi><mi>n</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>Q</mi><mi>t</mi></msub><mo>,</mo><mrow><mo stretchy="true" form="prefix">[</mo><mi>K</mi><msub><mi>V</mi><mrow><mi>T</mi><mi>o</mi><mi>p</mi><mi>K</mi></mrow></msub><mo>;</mo><mi>K</mi><msub><mi>V</mi><mrow><mi>S</mi><mi>W</mi><mi>A</mi></mrow></msub><mo stretchy="true" form="postfix">]</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
 O_t=Attention(
 Q_t,
-KV_{TopK}\cup KV_{SWA}
+[KV_{TopK};KV_{SWA}]
 )
 </annotation></semantics></math></p>
+<p>这里的分号表示沿历史条目轴拼接：挑选的全局压缩条目与本层局部原始 KV
+都作为注意力候选。若当前有 k 个选中全局条目、w
+个局部条目，每头的点积得分与注意力权重均为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>×</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>k</mi><mo>+</mo><mi>w</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">1\times(k+w)</annotation></semantics></math>，在相应可见范围内归一化。两类条目即使覆盖相同原始
+token 也可能是不同表示，不能把这个拼接理解为对原始 token ID
+做去重集合并集。</p>
 <p>这里有两个重要特点：</p>
 <p><strong>第一，远距离信息通过压缩 KV 和 Top-K 获得。</strong></p>
 <p>不必读取全部历史 KV。</p>
@@ -430,6 +480,12 @@ alt="Full / Reindex / Reuse 关系图" />
 </tr>
 </tbody>
 </table></div>
+<p>以一个简化的 4 层示例（Full → Reindex → Reuse → Full）理解：第 1
+层写入主 KV A 和索引 Key A，并从中选出集合 S1；第 2 层仍读 KV
+A，但用自己的索引 Query 选出 S2；第 3 层直接读 KV A 和 S2；第 4
+层写入新的主 KV B 和索引 Key B。这里 A/B 是不同缓存的名字，S1/S2
+是对应同一当前 token 的两次选择。所有层自己的主 Q 和局部 KV
+都照常生成，所以跨层复用不会让它们的输出相同。</p>
 <p>三种模式的主要区别，就是如何获取主 KV、Indexer K 和 Top-K。</p>
 <p>通过这种设计，CSA2 将三个维度的成本分别进行了优化：</p>
 <ul>
@@ -483,18 +539,18 @@ KV，并建立候选池。后续的层使用该候选池；这并非整个 prefi
 强制共享给所有后续层，就可能损失不同层独立选择历史信息的能力。</p>
 <p>CSA2 使用较大的候选池保留了这种灵活性。</p>
 <h3 id="为什么它能降低计算复杂度">3. 为什么它能降低计算复杂度？</h3>
-<p>假设上下文中有
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
-个压缩 KV 条目。</p>
+<p>为避免前文 N 表示原始长度、这里又表示压缩后长度的混淆，本节令
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>M</mi><annotation encoding="application/x-tex">M</annotation></semantics></math>
+为可见全局压缩 KV 条目数（例如原始长度 N、压缩率 m 时 M 约为 N/m）。</p>
 <p>普通 Indexer：</p>
-<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>N</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
-O(N)
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>M</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+O(M)
 </annotation></semantics></math></p>
 <p>每个 Query 都需要扫描整个历史。</p>
 <p>采用分层索引后：</p>
 <p>第一个 Full 层仍然需要：</p>
-<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>N</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
-O(N)
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>M</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+O(M)
 </annotation></semantics></math></p>
 <p>但是后续 Reindex 层只需要：</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>C</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
@@ -507,6 +563,11 @@ O(C)
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>C</mi><mo>=</mo><mn>16384</mn></mrow><annotation encoding="application/x-tex">
 C=16384
 </annotation></semantics></math></p>
+<p>例如全局压缩条目为 500,000 个，首次 Full 扫描全部，构造 16,384
+条候选池。后续一个 Reindex 的评分位置数约降至
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>16384</mn><mi>/</mi><mn>500000</mn><mo>=</mo><mn>3.28</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">16384/500000=3.28\%</annotation></semantics></math>；它依然要从候选池中找出自己的
+Top-512，而不是直接复用第一个 Full 的 512 个选择。Reuse
+则不再评分。该比例只衡量一个后续索引层，不是全模型加速比。</p>
 <p>只要候选池大小固定，后续 Reindex
 层的索引计算量就不再随着上下文长度持续增长。</p>
 <p>需要注意，第一个 Full
