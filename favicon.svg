@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="LLM 优化：稀疏注意力矩阵">
+  <rect width="64" height="64" rx="13" fill="#11323b"/>
+  <g fill="#31515a">
+    <rect x="22" y="9" width="9" height="9" rx="2"/>
+    <rect x="35" y="9" width="9" height="9" rx="2"/>
+    <rect x="48" y="9" width="9" height="9" rx="2"/>
+    <rect x="35" y="22" width="9" height="9" rx="2"/>
+    <rect x="48" y="22" width="9" height="9" rx="2"/>
+    <rect x="22" y="35" width="9" height="9" rx="2"/>
+    <rect x="48" y="35" width="9" height="9" rx="2"/>
+    <rect x="9" y="48" width="9" height="9" rx="2"/>
+    <rect x="35" y="48" width="9" height="9" rx="2"/>
+  </g>
+  <g fill="#8be1ce">
+    <rect x="9" y="9" width="9" height="9" rx="2"/>
+    <rect x="22" y="22" width="9" height="9" rx="2"/>
+    <rect x="35" y="35" width="9" height="9" rx="2"/>
+    <rect x="48" y="48" width="9" height="9" rx="2"/>
+  </g>
+  <g fill="#40aa9b">
+    <rect x="9" y="22" width="9" height="9" rx="2"/>
+    <rect x="9" y="35" width="9" height="9" rx="2"/>
+    <rect x="22" y="48" width="9" height="9" rx="2"/>
+  </g>
+</svg>
