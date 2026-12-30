@@ -1,18 +1,18 @@
-## 一、为什么 MHA 会浪费 KV Cache？
+## 一、为什么在 MHA 和 MQA 之间做折中？
 
-标准 MHA 的每个 Q head 拥有自己的 K、V head。假设 Q heads=32，每层每个 token 存储 32 组 K/V，因此长上下文的缓存很大。研究者发现，不必让每个 Q head 都拥有独立 K/V，也能保持较好的建模能力。
+前两篇已经介绍了 [MHA](mha.md)（2017）与 [MQA](mqa.md)（2019）。MHA 的每个 Q head 拥有独立 K/V；MQA 则让所有 Q heads 共享唯一一组 K/V，缓存大幅缩小，但限制了 Key/Value 的表示自由度。
 
-GQA（Grouped-Query Attention，分组查询注意力）在 MHA 与 MQA（Multi-Query Attention，多查询注意力）之间做折中。
+GQA（Grouped-Query Attention，分组查询注意力）于 2023 年提出：让 Q heads 分成若干组，每组共享一套 K/V。同组内部仍然有独立的 Q 和注意力权重，因此可以在质量与 KV Cache 开销之间折中。
 
-![MHA、GQA、MQA 的头共享对比](../dist/diagrams/gqa.svg)
+![MHA → MQA → GQA 的头共享对比](../dist/diagrams/gqa.svg)
 
 ## 二、三种 Attention 如何映射头？
 
 | 架构（32 Q heads 示例） | Q heads | KV heads | 每 KV head 服务 |
 |---|---:|---:|---:|
 | MHA | 32 | 32 | 1 个 Q head |
-| GQA | 32 | 8 | 4 个 Q head |
 | MQA | 32 | 1 | 32 个 Q head |
+| GQA | 32 | 8 | 4 个 Q head |
 
 对 GQA，若 $H_q$ 能被 $H_{kv}$ 整除，分组大小 $g=H_q/H_{kv}$。Q head $i$ 使用 KV head $\lfloor i/g\rfloor$（从 0 开始）。
 
@@ -38,7 +38,9 @@ $$\frac{M_{GQA}}{M_{MHA}}=\frac{H_{kv}}{H_q}$$
 
 ## 四、它改变哪些权重、张量及运算？
 
-投影后的 Q shape 为 $[B,L,H_q,d]$；K 和 V shape 为 $[B,L,H_{kv},d]$。生产级实现应让 kernel 直接处理不同 Q/KV 头数，不要为了方便把 KV cache 永久扩展为相同头数，否则会失去缓存优势。
+设输入 $X$ 为 $L\times D$（省略 batch），投影矩阵 $W_Q\in\mathbb R^{D\times(H_qd)}$，$W_K,W_V\in\mathbb R^{D\times(H_{kv}d)}$。例如 $D=4096,H_q=32,H_{kv}=8,d=128$，则 $W_Q$ 为 $4096\times4096$，$W_K,W_V$ 各为 $4096\times1024$，$W_O$ 仍为 $4096\times4096$。
+
+带 batch 的投影后 Q shape 为 $[B,L,H_q,d]$；K 和 V shape 为 $[B,L,H_{kv},d]$。每个 Q head 各自产生 $L\times L$ 注意力权重和 $L\times d$ 输出，拼接后再通过输出投影恢复为 $L\times D$。生产级实现应让 kernel 直接处理不同 Q/KV 头数，不要为了方便把 KV cache 永久扩展为相同头数，否则会失去缓存优势。
 
 Q/O 投影基本保持原来的宽度，K/V 投影权重和结果张量缩小。完整 attention 的 Q-K 配对仍有 $H_q L^2$ 的量级。优化收益主要来自缓存、读取以及更小的 K/V 投影与相关开销。
 

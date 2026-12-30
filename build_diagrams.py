@@ -34,15 +34,27 @@ for i,(txt,col) in enumerate([('Q：查询',BLUE),('K：索引',BLUE),('V：内�
  yy=57+i*71;o.box(182,yy,135,52,txt,col);o.path(f'M130 133 L152 133 L152 {yy+26} L178 {yy+26}')
 o.box(369,74,160,69,['QKᵀ + Mask','Softmax'],GREEN);o.path('M317 83 L340 83 L340 93 L365 93');o.path('M317 154 L340 154 L340 126 L365 126')
 o.box(584,99,148,70,['加权求和','Attention O'],GREEN);o.line(529,109,580,128);o.path('M317 225 L552 225 L552 151 L580 151');o.text(380,260,'各个 head 可并行，最后拼接并映射回隐藏维度',16,MUT);o.done()
-# GQA head mapping graphic
-o=SVG('gqa','相同的 4 个 Query heads，不同的 KV 共享程度',315)
-for j,(name,groups,col) in enumerate([('MHA',4,BLUE),('GQA',2,GREEN),('MQA',1,GOLD)]):
- x=18+j*250;o.text(x+112,64,f'{name} · {groups} KV heads',19,INK,True)
- for i in range(4):o.block(x+i*55,82,45,47,f'Q{i+1}',BLUE)
+# MQA: shared K/V, independently computed attention per head
+o=SVG('mqa','MQA：共享 K/V，不共享注意力权重',350,500)
+for i in range(4):
+ x=17+i*120;o.box(x,57,106,46,[f'Query {i+1}'],BLUE)
+ o.box(x,159,106,55,[f'A{i+1} · O{i+1}'],GREEN)
+ o.line(x+53,105,x+53,156)
+ o.line(250,259,x+53,217)
+o.box(151,260,198,58,['共享 K/V','唯一一组历史缓存'],GOLD)
+o.text(250,337,'每个 Query head 独立计算分数与输出',16,MUT)
+o.done()
+# MHA -> MQA -> GQA: vertical comparison readable on phones
+o=SVG('gqa','从 MHA 到 MQA，再到 GQA',576,500)
+for j,(name,groups,col) in enumerate([('MHA',4,BLUE),('MQA',1,GOLD),('GQA',2,GREEN)]):
+ y=51+j*171
+ o.text(250,y+19,f'{name} · {groups} KV heads',21,INK,True)
+ for i in range(4):o.block(57+i*100,y+32,82,36,f'Q{i+1}',BLUE)
  for k in range(groups):
-  cx=x+ (k+0.5)*220/groups; o.block(cx-25,198,50,47,f'KV{k+1}',col)
-  for i in range(k*4//groups,(k+1)*4//groups):o.line(x+i*55+22.5,132,cx,195)
- o.text(x+108,279,{4:'每头独立',2:'每两头共享',1:'所有头共享'}[groups],17,MUT)
+  cx=48+(k+0.5)*400/groups
+  for i in range(k*4//groups,(k+1)*4//groups):o.line(98+i*100,y+70,cx,y+108)
+  o.block(cx-41,y+111,82,31,f'KV{k+1}',col)
+ o.text(250,y+163,{4:'每头独立',1:'所有头共享',2:'每两头共享'}[groups],17,MUT)
 o.done()
 # MLA 
 o=SVG('mla','MLA：只缓存低维表示，位置分量单独保存',328)

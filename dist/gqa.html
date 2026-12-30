@@ -1,18 +1,20 @@
-<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GQA / MQA · 分组 / 多查询注意力 详解 | 大模型优化技术速查</title><link rel="icon" type="image/svg+xml" href="favicon.svg"><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、为什么 MHA 会浪费 KV
-Cache？</a><a href="#section-2">二、三种 Attention
-如何映射头？</a><a href="#section-3">三、缓存节省如何计算？</a><a href="#section-4">四、它改变哪些权重、张量及运算？</a><a href="#section-5">五、为什么不只用 MQA？</a><a href="#section-6">六、与 MLA 的区别</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="currentlink" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="msa.html">MSA</a><a class="" href="msa2.html">MSA2</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="mflashkv.html">MFlashKV</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 注意力 / GQA / MQA</p><header class="article-hero"><div class="eyebrow">注意力 · 图文详解</div><h1>GQA / MQA：分组 / 多查询注意力</h1><p class="alias">Grouped-Query / Multi-Query Attention</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、为什么 MHA 会浪费 KV
-Cache？</a><a href="#section-2">二、三种 Attention
-如何映射头？</a><a href="#section-3">三、缓存节省如何计算？</a><a href="#section-4">四、它改变哪些权重、张量及运算？</a><a href="#section-5">五、为什么不只用 MQA？</a><a href="#section-6">六、与 MLA 的区别</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、为什么 MHA 会浪费 KV
-Cache？</h2>
-<p>标准 MHA 的每个 Q head 拥有自己的 K、V head。假设 Q
-heads=32，每层每个 token 存储 32 组
-K/V，因此长上下文的缓存很大。研究者发现，不必让每个 Q head 都拥有独立
-K/V，也能保持较好的建模能力。</p>
-<p>GQA（Grouped-Query Attention，分组查询注意力）在 MHA 与
-MQA（Multi-Query Attention，多查询注意力）之间做折中。</p>
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GQA · 分组查询注意力 详解 | 大模型优化技术速查</title><link rel="icon" type="image/svg+xml" href="favicon.svg"><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、为什么在 MHA 和 MQA
+之间做折中？</a><a href="#section-2">二、三种 Attention
+如何映射头？</a><a href="#section-3">三、缓存节省如何计算？</a><a href="#section-4">四、它改变哪些权重、张量及运算？</a><a href="#section-5">五、为什么不只用 MQA？</a><a href="#section-6">六、与 MLA 的区别</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="mqa.html">MQA</a><a class="currentlink" href="gqa.html">GQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="msa.html">MSA</a><a class="" href="msa2.html">MSA2</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="mflashkv.html">MFlashKV</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 注意力 / GQA</p><header class="article-hero"><div class="eyebrow">注意力 · 图文详解</div><h1>GQA：分组查询注意力</h1><p class="alias">Grouped-Query Attention</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、为什么在 MHA 和 MQA
+之间做折中？</a><a href="#section-2">二、三种 Attention
+如何映射头？</a><a href="#section-3">三、缓存节省如何计算？</a><a href="#section-4">四、它改变哪些权重、张量及运算？</a><a href="#section-5">五、为什么不只用 MQA？</a><a href="#section-6">六、与 MLA 的区别</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、为什么在 MHA 和 MQA
+之间做折中？</h2>
+<p>前两篇已经介绍了 <a href="mha.html">MHA</a>（2017）与 <a
+href="mqa.html">MQA</a>（2019）。MHA 的每个 Q head 拥有独立 K/V；MQA
+则让所有 Q heads 共享唯一一组 K/V，缓存大幅缩小，但限制了 Key/Value
+的表示自由度。</p>
+<p>GQA（Grouped-Query Attention，分组查询注意力）于 2023 年提出：让 Q
+heads 分成若干组，每组共享一套 K/V。同组内部仍然有独立的 Q
+和注意力权重，因此可以在质量与 KV Cache 开销之间折中。</p>
 <figure>
-<img src="diagrams/gqa.svg" alt="MHA、GQA、MQA 的头共享对比" />
-<figcaption aria-hidden="true">MHA、GQA、MQA 的头共享对比</figcaption>
+<img src="diagrams/gqa.svg"
+alt="MHA → MQA → GQA 的头共享对比" />
+<figcaption aria-hidden="true">MHA → MQA → GQA 的头共享对比</figcaption>
 </figure>
 <h2 id="section-2">二、三种 Attention
 如何映射头？</h2>
@@ -33,16 +35,16 @@ MQA（Multi-Query Attention，多查询注意力）之间做折中。</p>
 <td style="text-align: right;">1 个 Q head</td>
 </tr>
 <tr class="even">
-<td>GQA</td>
-<td style="text-align: right;">32</td>
-<td style="text-align: right;">8</td>
-<td style="text-align: right;">4 个 Q head</td>
-</tr>
-<tr class="odd">
 <td>MQA</td>
 <td style="text-align: right;">32</td>
 <td style="text-align: right;">1</td>
 <td style="text-align: right;">32 个 Q head</td>
+</tr>
+<tr class="odd">
+<td>GQA</td>
+<td style="text-align: right;">32</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">4 个 Q head</td>
 </tr>
 </tbody>
 </table></div>
@@ -94,10 +96,30 @@ key 相同，不同 Q 产生的分数与输出可以不同。</p>
 HBM 读取量。但这并不意味着算力也直接按 32/8 缩小：每个 Q head 仍做自己的
 dot product。</p>
 <h2 id="section-4">四、它改变哪些权重、张量及运算？</h2>
-<p>投影后的 Q shape 为
+<p>设输入
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>X</mi><annotation encoding="application/x-tex">X</annotation></semantics></math>
+为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>D</mi></mrow><annotation encoding="application/x-tex">L\times D</annotation></semantics></math>（省略
+batch），投影矩阵
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mi>Q</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>D</mi><mo>×</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>H</mi><mi>q</mi></msub><mi>d</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow></msup></mrow><annotation encoding="application/x-tex">W_Q\in\mathbb R^{D\times(H_qd)}</annotation></semantics></math>，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mi>K</mi></msub><mo>,</mo><msub><mi>W</mi><mi>V</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>D</mi><mo>×</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><mi>d</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow></msup></mrow><annotation encoding="application/x-tex">W_K,W_V\in\mathbb R^{D\times(H_{kv}d)}</annotation></semantics></math>。例如
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>D</mi><mo>=</mo><mn>4096</mn><mo>,</mo><msub><mi>H</mi><mi>q</mi></msub><mo>=</mo><mn>32</mn><mo>,</mo><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><mo>=</mo><mn>8</mn><mo>,</mo><mi>d</mi><mo>=</mo><mn>128</mn></mrow><annotation encoding="application/x-tex">D=4096,H_q=32,H_{kv}=8,d=128</annotation></semantics></math>，则
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>W</mi><mi>Q</mi></msub><annotation encoding="application/x-tex">W_Q</annotation></semantics></math>
+为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>4096</mn><mo>×</mo><mn>4096</mn></mrow><annotation encoding="application/x-tex">4096\times4096</annotation></semantics></math>，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mi>K</mi></msub><mo>,</mo><msub><mi>W</mi><mi>V</mi></msub></mrow><annotation encoding="application/x-tex">W_K,W_V</annotation></semantics></math>
+各为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>4096</mn><mo>×</mo><mn>1024</mn></mrow><annotation encoding="application/x-tex">4096\times1024</annotation></semantics></math>，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>W</mi><mi>O</mi></msub><annotation encoding="application/x-tex">W_O</annotation></semantics></math>
+仍为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>4096</mn><mo>×</mo><mn>4096</mn></mrow><annotation encoding="application/x-tex">4096\times4096</annotation></semantics></math>。</p>
+<p>带 batch 的投影后 Q shape 为
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">[</mo><mi>B</mi><mo>,</mo><mi>L</mi><mo>,</mo><msub><mi>H</mi><mi>q</mi></msub><mo>,</mo><mi>d</mi><mo stretchy="true" form="postfix">]</mo></mrow><annotation encoding="application/x-tex">[B,L,H_q,d]</annotation></semantics></math>；K
 和 V shape 为
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">[</mo><mi>B</mi><mo>,</mo><mi>L</mi><mo>,</mo><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><mo>,</mo><mi>d</mi><mo stretchy="true" form="postfix">]</mo></mrow><annotation encoding="application/x-tex">[B,L,H_{kv},d]</annotation></semantics></math>。生产级实现应让
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">[</mo><mi>B</mi><mo>,</mo><mi>L</mi><mo>,</mo><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><mo>,</mo><mi>d</mi><mo stretchy="true" form="postfix">]</mo></mrow><annotation encoding="application/x-tex">[B,L,H_{kv},d]</annotation></semantics></math>。每个
+Q head 各自产生
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>L</mi></mrow><annotation encoding="application/x-tex">L\times L</annotation></semantics></math>
+注意力权重和
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>d</mi></mrow><annotation encoding="application/x-tex">L\times d</annotation></semantics></math>
+输出，拼接后再通过输出投影恢复为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>×</mo><mi>D</mi></mrow><annotation encoding="application/x-tex">L\times D</annotation></semantics></math>。生产级实现应让
 kernel 直接处理不同 Q/KV 头数，不要为了方便把 KV cache
 永久扩展为相同头数，否则会失去缓存优势。</p>
 <p>Q/O 投影基本保持原来的宽度，K/V 投影权重和结果张量缩小。完整
@@ -128,4 +150,4 @@ Attention（2019）</a></li>
 Multi-Query Transformer Models from Multi-Head
 Checkpoints（2023）</a></li>
 </ul>
-</article><nav class="article-nav" aria-label="相邻词条"><a href="mha.html"><small>上一篇</small>MHA · 多头注意力</a><a href="mla.html"><small>下一篇</small>MLA · 多头潜在注意力</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="mqa.html"><small>上一篇</small>MQA · 多查询注意力</a><a href="mla.html"><small>下一篇</small>MLA · 多头潜在注意力</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

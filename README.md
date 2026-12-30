@@ -10,7 +10,7 @@
 
 | 分类 | 图文讲解 |
 | --- | --- |
-| 注意力基础 | [MHA](notes/mha.md) 多头注意力 · [GQA / MQA](notes/gqa.md) 分组/多查询 |
+| 注意力基础 | [MHA](notes/mha.md) 多头注意力 · [MQA](notes/mqa.md) 多查询注意力 · [GQA](notes/gqa.md) 分组查询注意力 |
 | KV Cache 与稀疏注意力 | [MLA](notes/mla.md) · [DSA](notes/dsa.md) · [MSA](notes/msa.md) · [MSA2](notes/msa2.md) · [SWA](notes/swa.md) · [CSA / HCA](notes/csa.md) · [CSA2](notes/csa2.md) |
 | 模型架构 | [CED](notes/ced.md) 因果编码器-解码器 · [MoE](notes/moe.md) 混合专家 |
 | 推理系统 | [FlashAttention](notes/flash.md) · [PagedAttention](notes/paged.md) · [Prefix Cache](notes/prefix.md) · [MFlashKV](notes/mflashkv.md) · [投机解码](notes/spec.md) · [P/D 分离](notes/pd.md) |
