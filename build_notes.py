@@ -3,6 +3,8 @@ from html import escape, unescape
 import re, subprocess
 from html.parser import HTMLParser
 out=Path('dist')
+out.mkdir(parents=True,exist_ok=True)
+out.joinpath('favicon.svg').write_bytes(Path('favicon.svg').read_bytes())
 base=Path('index.src.html').read_text()
 style=base.split('<style>',1)[1].split('</style>',1)[0]
 entries=re.findall(r'<article class="entry" id="([^"]+)" data-cat="([^"]+)"><div class="entryhead"><div><div class="tag">.*?</div><h3>(.*?) <span>(.*?)</span></h3><p class="english">(.*?)</p>',base,re.S)
@@ -53,6 +55,6 @@ for i,(id,cat,n,cn,en) in enumerate(entries):
  prev=entries[i-1] if i else None; nxt=entries[i+1] if i+1<len(entries) else None
  def navlink(q,prefix):
   return f'<a href="{q[0]}.html"><small>{prefix}</small>{q[2]} · {q[3]}</a>' if q else '<a href="index.html#catalog"><small>词条索引</small>返回首页</a>'
- fmt=f'''<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{n} · {cn} 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节">{toc_html}</nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条">{topic_list}</nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / {cat} / {n}</p><header class="article-hero"><div class="eyebrow">{cat} · 图文详解</div><h1>{n}：{cn}</h1><p class="alias">{en}</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（{len(toc)} 节）</summary><nav>{toc_html}</nav></details></div><article class="article-body">{body}</article><nav class="article-nav" aria-label="相邻词条">{navlink(prev,'上一篇')}{navlink(nxt,'下一篇')}</nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>'''
+ fmt=f'''<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{n} · {cn} 详解 | 大模型优化技术速查</title><link rel="icon" type="image/svg+xml" href="favicon.svg"><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节">{toc_html}</nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条">{topic_list}</nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / {cat} / {n}</p><header class="article-hero"><div class="eyebrow">{cat} · 图文详解</div><h1>{n}：{cn}</h1><p class="alias">{en}</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（{len(toc)} 节）</summary><nav>{toc_html}</nav></details></div><article class="article-body">{body}</article><nav class="article-nav" aria-label="相邻词条">{navlink(prev,'上一篇')}{navlink(nxt,'下一篇')}</nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>'''
  out.joinpath(id+'.html').write_text(fmt)
  print(id, len(toc),'sections;',len(body),'characters;', body.count('<math'),'formulas')

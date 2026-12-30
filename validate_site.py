@@ -71,6 +71,9 @@ def main():
     for source in sources + [ROOT / "README.md"]:
         for link in re.findall(r"\]\(([^)\s]+)\)", source.read_text(encoding="utf-8")):
             local_target(source.parent, link)
+    assert (DIST / "favicon.svg").read_bytes() == (ROOT / "favicon.svg").read_bytes(), "Stale favicon"
+    ElementTree.parse(DIST / "favicon.svg")
+    assert all("favicon.svg" in page.links for page in pages.values()), "Missing favicon link"
     diagrams = list((DIST / "diagrams").glob("*.svg"))
     assert diagrams, "No SVG diagrams"
     for svg in diagrams:
