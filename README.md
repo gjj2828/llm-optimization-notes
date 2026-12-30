@@ -34,7 +34,7 @@
 python3 -m http.server 8000 --directory dist
 ```
 
-访问 http://localhost:8000/。网站没有服务端代码、数据库或第三方运行时依赖。
+访问 [http://localhost:8000/](http://localhost:8000/)。网站没有服务端代码、数据库或第三方运行时依赖。
 
 ## 重新构建与检查
 
