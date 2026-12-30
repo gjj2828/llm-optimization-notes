@@ -4,7 +4,7 @@
 
 FlashAttention 是 IO-aware 的精确 attention 算法：尽量在片上完成分块的矩阵乘法、softmax 与加权累积，不需要把完整 Attention 矩阵写入 HBM。
 
-![普通 Attention 与 FlashAttention IO 数据流](diagrams/flash.svg)
+![普通 Attention 与 FlashAttention IO 数据流](../dist/diagrams/flash.svg)
 
 ## 二、为什么普通分块看起来做不到？
 

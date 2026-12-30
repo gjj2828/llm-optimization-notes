@@ -4,7 +4,7 @@
 
 三种常见对象：W（Weights，权重），A（Activations，激活）和 KV Cache。W4A16 表示 4bit 权重、16bit 激活，不代表 KV 也变成 4bit。W8A8、FP8、NVFP4 和 MXFP4 的硬件与尺度布局不同。
 
-![实数映射到低精度编码、scale 与计算路径](diagrams/quant.svg)
+![实数映射到低精度编码、scale 与计算路径](../dist/diagrams/quant.svg)
 
 ## 二、整数均匀量化最直观的公式
 

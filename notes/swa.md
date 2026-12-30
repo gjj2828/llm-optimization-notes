@@ -2,7 +2,7 @@
 
 SWA（Sliding Window Attention）不是内容相关的稀疏检索，而是预先规定每个 query 只能读取最近的 $W$ 个位置。很多语言关系和视频局部关系发生在相邻 token，滑窗让资源成本不随整段序列持续增加。
 
-![全注意力与滑窗矩阵的可见范围](diagrams/swa.svg)
+![全注意力与滑窗矩阵的可见范围](../dist/diagrams/swa.svg)
 
 ## 二、因果 Mask 怎样变化？
 

@@ -4,7 +4,7 @@
 
 它主要解决的是 **每个历史 token 保存多少数据**，不直接限制 query 能看到多少历史位置。
 
-![MLA 的潜向量与解耦位置分量](diagrams/mla.svg)
+![MLA 的潜向量与解耦位置分量](../dist/diagrams/mla.svg)
 
 ## 二、低秩联合压缩与重构
 
@@ -58,9 +58,9 @@ $$(512+64)\times 2=1152\ \mathrm{bytes}$$
 ## 六、MLA 与 DSA、CSA2 的关系
 
 - MLA：每个 KV 条目存得更小，依然可以做全历史 attention。
-- [DSA](dsa.html)：在 MLA 之上增加轻量 indexer，只精算 Top-K 的历史位置；缓存还需保留全部可选 latent。
-- [CSA](csa.html)：压缩的是历史 token 数量；与向量维度压缩属于不同轴。
-- [CSA2](csa2.html)：额外跨层共享全局主 KV 和索引；其具体单 KV 表示并不等同于原始 MLA 的低秩重构。
+- [DSA](dsa.md)：在 MLA 之上增加轻量 indexer，只精算 Top-K 的历史位置；缓存还需保留全部可选 latent。
+- [CSA](csa.md)：压缩的是历史 token 数量；与向量维度压缩属于不同轴。
+- [CSA2](csa2.md)：额外跨层共享全局主 KV 和索引；其具体单 KV 表示并不等同于原始 MLA 的低秩重构。
 
 **记忆点：** MLA 的核心组合是低秩联合 KV + 矩阵吸收 + 解耦 RoPE。
 

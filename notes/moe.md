@@ -2,7 +2,7 @@
 
 Transformer 的 FFN 通常占据大量参数和算力。如果把 FFN 的隐藏层继续加大，所有 token 都会调用其全部权重。MoE（Mixture of Experts）将其拆成多个专家，每个 token 根据内容只调用部分专家，以总参数容量和每 token 计算量解耦。
 
-![Token 路由到少量专家再汇合](diagrams/moe.svg)
+![Token 路由到少量专家再汇合](../dist/diagrams/moe.svg)
 
 ## 二、Router 如何选择专家？
 

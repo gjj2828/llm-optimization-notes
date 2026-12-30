@@ -4,7 +4,7 @@ LLM 服务端不知道每个请求最终会生成多少 token。若为每个请�
 
 PagedAttention 来自 vLLM 的服务系统设计，类比操作系统虚拟内存：逻辑序列连续，但存储在显存中的物理 block 可以不连续。
 
-![逻辑 KV block 到物理显存 block 的映射](diagrams/paged.svg)
+![逻辑 KV block 到物理显存 block 的映射](../dist/diagrams/paged.svg)
 
 ## 二、Block Table 怎么工作？
 

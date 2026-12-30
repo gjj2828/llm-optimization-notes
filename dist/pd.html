@@ -8,7 +8,8 @@ batch 时容易受权重和 KV 的 HBM 搬运限制。</p>
 <p>两者需要不同计算形状、batch 和时延目标。混在同一个 GPU 上，一次大
 prefill 可能阻塞正在流式生成的 decode，使用户看到输出突然暂停。</p>
 <figure>
-<img src="diagrams/pd.svg" alt="Prefill 池传输 KV 给 Decode 池" />
+<img src="diagrams/pd.svg"
+alt="Prefill 池传输 KV 给 Decode 池" />
 <figcaption aria-hidden="true">Prefill 池传输 KV 给 Decode
 池</figcaption>
 </figure>

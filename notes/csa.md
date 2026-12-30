@@ -4,7 +4,7 @@ DSA 少算很多历史位置，但为了后续 query 可从任意位置选择，
 
 CSA（Compressed Sparse Attention）多做一步：**先沿序列维度压缩历史，再在压缩条目中选择相关位置**。HCA（Heavily Compressed Attention）则用更高的压缩率，并对压缩后的历史做密集 attention。
 
-![CSA 与 HCA：压缩相同历史，选择路径不同](diagrams/csa.svg)
+![CSA 与 HCA：压缩相同历史，选择路径不同](../dist/diagrams/csa.svg)
 
 ## 二、历史序列压缩具体是什么？
 

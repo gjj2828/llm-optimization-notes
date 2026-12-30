@@ -4,7 +4,7 @@
 
 Speculative Decoding（投机解码）让一个较便宜的 draft 模型或预测头先产生候选，再用 target 大模型并行验证多个候选位置。
 
-![草稿 propose、目标模型验证、接受或回退](diagrams/spec.svg)
+![草稿 propose、目标模型验证、接受或回退](../dist/diagrams/spec.svg)
 
 ## 二、以 Greedy 解码为例
 

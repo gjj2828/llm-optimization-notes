@@ -27,17 +27,17 @@ CSA2 的思路不是简单地丢弃历史 Token，而是结合三种优化：
 
 标准 Transformer 的 Self-Attention 可以表示为：
 
-\[
+$$
 Attention(Q,K,V)=Softmax\left(\frac{QK^T}{\sqrt{d}}\right)V
-\]
+$$
 
-假设上下文长度为 \(N\)。
+假设上下文长度为 $N$。
 
 对于一个新生成的 Token，它需要与之前的所有 Token 进行 Attention：
 
-\[
+$$
 O_t=Attention(Q_t,K_{1:t},V_{1:t})
-\]
+$$
 
 也就是说，每生成一个 Token，都需要读取整个历史 KV Cache。
 
@@ -55,7 +55,7 @@ O_t=Attention(Q_t,K_{1:t},V_{1:t})
 
 **计算量随上下文长度增长。**
 
-每生成一个 Token，Attention 计算量大致与 \(N\) 成正比。
+每生成一个 Token，Attention 计算量大致与 $N$ 成正比。
 
 **KV Cache 占用也随上下文长度增长。**
 
@@ -74,7 +74,7 @@ CSA2 将历史 KV 分成两部分：
 
 可以用下面的结构理解：
 
-![CSA2 全局与局部注意力的双路径](diagrams/csa2-flow.svg)
+![CSA2 全局与局部注意力的双路径](../dist/diagrams/csa2-flow.svg)
 
 因此，一个 CSA2 层并不是只关注最近的 Token，也不是直接对所有历史 Token 做完整 Attention。
 
@@ -105,15 +105,15 @@ DeepSeek 技术报告明确描述了这一设计：每个 Query 都会结合选�
 
 假设压缩比例为 2，那么可以理解为每两个 Token 合并成一个 KV 条目：
 
-![每两条历史 KV 压缩成一个主 KV](diagrams/compress2.svg)
+![每两条历史 KV 压缩成一个主 KV](../dist/diagrams/compress2.svg)
 
 原来 8 个 Token 对应 8 份 KV，现在只需要 4 个压缩条目。
 
-如果原始上下文长度为 \(N\)，压缩比例为 \(m\)，那么压缩后大约有：
+如果原始上下文长度为 $N$，压缩比例为 $m$，那么压缩后大约有：
 
-\[
+$$
 N_{compressed}=\frac{N}{m}
-\]
+$$
 
 例如：
 
@@ -147,27 +147,27 @@ N_{compressed}=\frac{N}{m}
 
 首先产生索引器的 Query：
 
-\[
+$$
 Q_{idx}
-\]
+$$
 
 再通过压缩后的主 KV 生成索引器的 Key：
 
-\[
+$$
 K_{idx}
-\]
+$$
 
 然后计算相关性分数：
 
-\[
+$$
 S_j=Score(Q_{idx},K_{idx,j})
-\]
+$$
 
 最后选出分数最高的 K 个条目：
 
-\[
+$$
 I=TopK(S,K)
-\]
+$$
 
 例如，假设：
 
@@ -199,16 +199,16 @@ CSA2 不会只使用被选出的历史 KV，还会保留最近的滑动窗口 KV
 
 那么当前 Query 最终需要关注：
 
-![Top-K 历史与近期 SWA 一起参与主注意力](diagrams/csa2-flow.svg)
+![Top-K 历史与近期 SWA 一起参与主注意力](../dist/diagrams/csa2-flow.svg)
 
 可以抽象表示为：
 
-\[
+$$
 O_t=Attention(
 Q_t,
 KV_{TopK}\cup KV_{SWA}
 )
-\]
+$$
 
 这里有两个重要特点：
 
@@ -238,13 +238,13 @@ CSA2 不是简单地把 CSA 的压缩比例调整一下，而是对压缩器、�
 
 先看第一代 CSA。
 
-CSA 的压缩比例为 \(m\) 时，会使用 \(2m\) 个原始 KV 条目产生一个主 KV 条目。
+CSA 的压缩比例为 $m$ 时，会使用 $2m$ 个原始 KV 条目产生一个主 KV 条目。
 
 但相邻压缩条目的输入存在重叠。
 
-例如，假设 \(m=2\)，可以抽象成：
+例如，假设 $m=2$，可以抽象成：
 
-![CSA 相邻压缩条目输入重叠](diagrams/overlap.svg)
+![CSA 相邻压缩条目输入重叠](../dist/diagrams/overlap.svg)
 
 可以看到，C1 和 C2 都使用了 T3、T4。
 
@@ -271,7 +271,7 @@ CSA2 改成：
 
 可以理解为：
 
-![主 KV 投影出索引器 K](diagrams/csa2-projection.svg)
+![主 KV 投影出索引器 K](../dist/diagrams/csa2-projection.svg)
 
 这样不需要再为索引器 K 设计一条独立的压缩路径。
 
@@ -295,7 +295,7 @@ CSA2 改成：
 
 例如，一个 40 层模型：
 
-![独立全局 KV 与跨层共享示意](diagrams/csa2-sharing.svg)
+![独立全局 KV 与跨层共享示意](../dist/diagrams/csa2-sharing.svg)
 
 即使各层 KV 的结构相似，它们也不能直接当成同一份数据使用。
 
@@ -322,7 +322,7 @@ Full 是完整计算模式。
 
 可以理解为：
 
-![Full 模式完整计算路径](diagrams/csa2-full.svg)
+![Full 模式完整计算路径](../dist/diagrams/csa2-full.svg)
 
 它负责建立一份新的共享 KV Cache，同时产生一份新的稀疏选择结果。
 
@@ -340,7 +340,7 @@ Reindex 是重新索引模式。
 
 结构如下：
 
-![Reindex 模式共享 KV 和重新索引](diagrams/csa2-reindex.svg)
+![Reindex 模式共享 KV 和重新索引](../dist/diagrams/csa2-reindex.svg)
 
 这里有一个非常重要的设计思想：
 
@@ -367,7 +367,7 @@ Reuse 是直接复用模式。
 
 结构：
 
-![Reuse 模式直接复用历史选择](diagrams/csa2-reuse.svg)
+![Reuse 模式直接复用历史选择](../dist/diagrams/csa2-reuse.svg)
 
 不过注意：
 
@@ -377,7 +377,7 @@ Reuse 层仍然需要计算自己的主 Query 和 SWA KV。
 
 ### 4. 三种模式对比
 
-![Full / Reindex / Reuse 关系图](diagrams/csa2-modes.svg)
+![Full / Reindex / Reuse 关系图](../dist/diagrams/csa2-modes.svg)
 
 | 特征 | Full | Reindex | Reuse |
 |---|---|---|---|
@@ -422,7 +422,7 @@ Reuse 层仍然需要计算自己的主 Query 和 SWA KV。
 
 后续 Reindex 层不再搜索全部历史，而是只在这个候选池中进行搜索。
 
-![分层索引与共享候选池](diagrams/csa2-hier.svg)
+![分层索引与共享候选池](../dist/diagrams/csa2-hier.svg)
 
 这样，后续索引器就不需要每次都搜索整个上下文。
 
@@ -438,9 +438,9 @@ DeepSeek 技术报告提供了一个具体例子。
 
 那么候选池大小就是：
 
-\[
+$$
 2048\times8=16384
-\]
+$$
 
 也就是说：
 
@@ -464,13 +464,13 @@ CSA2 使用较大的候选池保留了这种灵活性。
 
 ### 3. 为什么它能降低计算复杂度？
 
-假设上下文中有 \(N\) 个压缩 KV 条目。
+假设上下文中有 $N$ 个压缩 KV 条目。
 
 普通 Indexer：
 
-\[
+$$
 O(N)
-\]
+$$
 
 每个 Query 都需要扫描整个历史。
 
@@ -478,23 +478,23 @@ O(N)
 
 第一个 Full 层仍然需要：
 
-\[
+$$
 O(N)
-\]
+$$
 
 但是后续 Reindex 层只需要：
 
-\[
+$$
 O(C)
-\]
+$$
 
-其中 \(C\) 是候选池大小。
+其中 $C$ 是候选池大小。
 
 例如：
 
-\[
+$$
 C=16384
-\]
+$$
 
 只要候选池大小固定，后续 Reindex 层的索引计算量就不再随着上下文长度持续增长。
 
@@ -595,23 +595,23 @@ DeepSeek 技术报告还介绍了其量化感知训练（QAT）方法，用于�
 
 那么缓存规模大致是：
 
-\[
+$$
 Memory_{traditional}\propto40N
-\]
+$$
 
 现在假设 CSA2 只有 4 个层真正写入全局 KV Cache，其余层复用。
 
 在假设每层缓存条目和精度一样、只看等大小的全局缓存时，存储规模就从：
 
-\[
+$$
 40N
-\]
+$$
 
 变成接近：
 
-\[
+$$
 4N
-\]
+$$
 
 仅从共享角度来看，理论上可以减少大量重复缓存。
 
@@ -623,32 +623,32 @@ Memory_{traditional}\propto40N
 
 传统 Attention：
 
-每个新 Token 需要读取全部 \(N\) 个历史 KV。
+每个新 Token 需要读取全部 $N$ 个历史 KV。
 
 CSA2：
 
 每个新 Token 的主 Attention 只需要读取：
 
-\[
+$$
 K+W
-\]
+$$
 
 其中：
 
-- \(K\)：Top-K 数量。
-- \(W\)：SWA 窗口大小。
+- $K$：Top-K 数量。
+- $W$：SWA 窗口大小。
 
 对于 DeepSeek-V4.1-Flash：
 
-\[
+$$
 K=512,\quad W=128
-\]
+$$
 
 因此：
 
-\[
+$$
 512+128=640
-\]
+$$
 
 也就是说，在历史足够长且所在层启用全局稀疏注意力时，主 Attention 最多约 640 个条目（512 个压缩历史条目 + 128 个窗口条目）。窗口与压缩历史覆盖可能重叠，不能把条目数直接等同于原始 token 数。
 

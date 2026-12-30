@@ -4,7 +4,7 @@ Prefill 是处理输入 prompt 并构建 KV 缓存，通常有大量 query token
 
 两者需要不同计算形状、batch 和时延目标。混在同一个 GPU 上，一次大 prefill 可能阻塞正在流式生成的 decode，使用户看到输出突然暂停。
 
-![Prefill 池传输 KV 给 Decode 池](diagrams/pd.svg)
+![Prefill 池传输 KV 给 Decode 池](../dist/diagrams/pd.svg)
 
 ## 二、两个服务池具体如何工作？
 

@@ -4,7 +4,7 @@
 
 自回归 Transformer 使用因果 attention，所以只要模型配置相同、前缀 token 完全相同，前缀位置的 KV 就不依赖后面追加的内容，可以直接复用。
 
-![共享前缀、后缀分支与缓存命中](diagrams/prefix.svg)
+![共享前缀、后缀分支与缓存命中](../dist/diagrams/prefix.svg)
 
 ## 二、命中规则不是文本看上去相同
 

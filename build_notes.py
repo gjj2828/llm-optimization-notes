@@ -6,7 +6,7 @@ out=Path('dist')
 base=Path('index.src.html').read_text()
 style=base.split('<style>',1)[1].split('</style>',1)[0]
 entries=re.findall(r'<article class="entry" id="([^"]+)" data-cat="([^"]+)"><div class="entryhead"><div><div class="tag">.*?</div><h3>(.*?) <span>(.*?)</span></h3><p class="english">(.*?)</p>',base,re.S)
-assert len(entries)==16,entries
+assert entries, "No entries in the index"
 meta={id:(unescape(cat),unescape(n),unescape(cn),unescape(en)) for id,cat,n,cn,en in entries}
 def esc(v):return escape(v,quote=True)
 index_css='''
@@ -35,6 +35,10 @@ for i,(id,cat,n,cn,en) in enumerate(entries):
  cp=subprocess.run(['pandoc','--from=markdown+tex_math_single_backslash+tex_math_dollars+implicit_figures-yaml_metadata_block-simple_tables-multiline_tables-grid_tables','--to=html5','--mathml',str(path)],check=True,text=True,capture_output=True)
  if cp.stderr:print(id,'pandoc:',cp.stderr[:500])
  body=cp.stdout
+ # Keep source Markdown navigable on GitHub while preserving portable links in the built Site.
+ body=body.replace('src="../dist/diagrams/', 'src="diagrams/')
+ body=body.replace('href="../dist/index.html', 'href="index.html')
+ body=re.sub(r'href="([a-z0-9-]+)\.md(#[^"]*)?"',lambda m: f'href="{m.group(1)}.html{m.group(2) or ""}"',body)
  toc=[]
  def section(m):
   txt=m.group(2); slug='section-'+str(len(toc)+1)

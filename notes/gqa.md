@@ -4,7 +4,7 @@
 
 GQA（Grouped-Query Attention，分组查询注意力）在 MHA 与 MQA（Multi-Query Attention，多查询注意力）之间做折中。
 
-![MHA、GQA、MQA 的头共享对比](diagrams/gqa.svg)
+![MHA、GQA、MQA 的头共享对比](../dist/diagrams/gqa.svg)
 
 ## 二、三种 Attention 如何映射头？
 

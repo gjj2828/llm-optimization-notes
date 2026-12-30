@@ -4,7 +4,7 @@
 
 CED（Causal Encoder–Decoder）是 DeepSeek-V4.1-Flash 为这种场景采用的架构。目标不是简单减少层数，而是在保证因果生成的前提下，改变 prompt 建立 decoder cache 的方式。
 
-![CED 的 prefill 与 decode 路径](diagrams/ced.svg)
+![CED 的 prefill 与 decode 路径](../dist/diagrams/ced.svg)
 
 ## 二、架构为什么可以减少 prefill 工作？
 

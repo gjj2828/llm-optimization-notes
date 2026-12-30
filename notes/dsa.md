@@ -2,7 +2,7 @@
 
 MLA 将每个 token 的 KV 压小，然而在 128K 或百万级上下文里，单个 query 仍可能需要访问全部历史。许多远处 token 对当前生成其实不重要。DSA（DeepSeek Sparse Attention）是 DeepSeek-V3.2 引入的内容相关稀疏注意力：先用一个轻量模型估计重要位置，再运行真正的 MLA attention。
 
-![DSA：轻量索引器先选历史，主注意力再精算](diagrams/dsa.svg)
+![DSA：轻量索引器先选历史，主注意力再精算](../dist/diagrams/dsa.svg)
 
 ## 二、Lightning Indexer 怎样筛选历史？
 
