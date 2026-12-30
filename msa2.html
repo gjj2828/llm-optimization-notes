@@ -1,0 +1,222 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MSA2 · MiniMax 稀疏注意力 2 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、为什么 MSA 之后还需要
+MSA2？</a><a href="#section-2">二、Shared-KV
+MQA：用一个向量兼任 K 和 V</a><a href="#section-3">三、Index Branch：多头
+Max-Max 与学习式池化</a><a href="#section-4">四、为什么从 128-token
+块改成 16-token 块？</a><a href="#section-5">五、2-layer
+lookahead：提前准备真正的 KV 读取集合</a><a href="#section-6">六、性能与边界</a><a href="#section-7">七、与 CSA2 的异同</a><a href="#section-8">八、原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="msa.html">MSA</a><a class="currentlink" href="msa2.html">MSA2</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="mflashkv.html">MFlashKV</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 注意力 / MSA2</p><header class="article-hero"><div class="eyebrow">注意力 · 图文详解</div><h1>MSA2：MiniMax 稀疏注意力 2</h1><p class="alias">MiniMax Sparse Attention 2</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（8 节）</summary><nav><a href="#section-1">一、为什么 MSA 之后还需要
+MSA2？</a><a href="#section-2">二、Shared-KV
+MQA：用一个向量兼任 K 和 V</a><a href="#section-3">三、Index Branch：多头
+Max-Max 与学习式池化</a><a href="#section-4">四、为什么从 128-token
+块改成 16-token 块？</a><a href="#section-5">五、2-layer
+lookahead：提前准备真正的 KV 读取集合</a><a href="#section-6">六、性能与边界</a><a href="#section-7">七、与 CSA2 的异同</a><a href="#section-8">八、原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、为什么 MSA 之后还需要
+MSA2？</h2>
+<p><strong>MSA2（MiniMax Sparse Attention 2）</strong> 用于
+MiniMax-M4，2026 年 12 月发布。读过 <a href="msa.html">MSA</a>
+就知道，稀疏主注意力虽避开大量计算，却留下几个瓶颈：GQA 每组的 Q
+头较少，不容易填满 GPU 矩阵 tile；单层仍有多组独立
+K/V；索引需要扫完整历史；取到块 ID 之后才开始读历史
+KV，存储访问延迟会阻塞计算。</p>
+<p>MSA2 的思路不是继续简单减少
+Top-K，而是重新设计数据布局、索引器和索引触发的时机，为 <a
+href="mflashkv.html">MFlashKV</a> 这样的 SSD 缓存系统创造条件。</p>
+<figure>
+<img src="diagrams/msa2-layout.svg"
+alt="MSA 到 MSA2：主 KV、选择粒度和计算组的改变" />
+<figcaption aria-hidden="true">MSA 到 MSA2：主
+KV、选择粒度和计算组的改变</figcaption>
+</figure>
+<h2 id="section-2">二、Shared-KV
+MQA：用一个向量兼任 K 和 V</h2>
+<p>普通 MQA 是所有 query head 共用一对 K/V，但 K 与 V 仍独立。MSA2
+更进一步：每层、每个 token 只存一个 256 维向量
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mi>j</mi></msub><annotation encoding="application/x-tex">c_j</annotation></semantics></math>，分成
+64 维旋转部分
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>c</mi><mi>j</mi><mi>R</mi></msubsup><annotation encoding="application/x-tex">c_j^R</annotation></semantics></math>
+和 192 维非旋转部分
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>c</mi><mi>j</mi><mi>N</mi></msubsup><annotation encoding="application/x-tex">c_j^N</annotation></semantics></math>。令
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>R</mi><mi>j</mi></msub><annotation encoding="application/x-tex">R_j</annotation></semantics></math>
+为 RoPE 旋转：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>c</mi><mi>j</mi></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msubsup><mi>c</mi><mi>j</mi><mi>R</mi></msubsup><mo>;</mo><msubsup><mi>c</mi><mi>j</mi><mi>N</mi></msubsup><mo stretchy="true" form="postfix">]</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>k</mi><mi>j</mi></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msub><mi>R</mi><mi>j</mi></msub><msubsup><mi>c</mi><mi>j</mi><mi>R</mi></msubsup><mo>;</mo><msubsup><mi>c</mi><mi>j</mi><mi>N</mi></msubsup><mo stretchy="true" form="postfix">]</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>v</mi><mi>j</mi></msub><mo>=</mo><msubsup><mi>c</mi><mi>j</mi><mi>N</mi></msubsup></mrow><annotation encoding="application/x-tex">c_j=[c_j^R;c_j^N],\qquad k_j=[R_jc_j^R;c_j^N],\qquad v_j=c_j^N</annotation></semantics></math></p>
+<p>所有 128 个 query head 共用这组历史 K/V。实际缓存一个向量即可；K
+用完整的 256 维，V 不再存另一组 256 维，也不使用旋转部分。输出为每个
+head 192 维，再经输出投影。不要将这种层内共享与 CSA2 的层间 KV
+共享混为一谈。</p>
+<p>为什么扩大头维度？一个向量既要充当检索地址又要携带内容，容量太小会干扰两个角色。论文的消融实验表明，直接在
+128 维共享 K/V 有质量损失，扩大到 256 维才恢复。V
+不带旋转部分也避免逆向旋转的低精度误差。</p>
+<h3 id="计算一下主-kv-字节数">计算一下主 KV 字节数</h3>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>参数</th>
+<th>MSA（M3）</th>
+<th>MSA2（M4）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>主 Q 头</td>
+<td>64</td>
+<td>128</td>
+</tr>
+<tr class="even">
+<td>主 KV 头</td>
+<td>4</td>
+<td>1</td>
+</tr>
+<tr class="odd">
+<td>K 头维度</td>
+<td>128</td>
+<td>256</td>
+</tr>
+<tr class="even">
+<td>V 头维度</td>
+<td>128</td>
+<td>192，与 K 共享</td>
+</tr>
+<tr class="odd">
+<td>主 KV 元素/token/layer</td>
+<td>1,024</td>
+<td>256</td>
+</tr>
+<tr class="even">
+<td>FP8 纯 payload</td>
+<td>1,024 B</td>
+<td>256 B</td>
+</tr>
+</tbody>
+</table></div>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mfrac><msub><mi>C</mi><mrow><mi mathvariant="normal">M</mi><mi mathvariant="normal">S</mi><mi mathvariant="normal">A</mi></mrow></msub><msub><mi>C</mi><mrow><mi mathvariant="normal">M</mi><mi mathvariant="normal">S</mi><mi mathvariant="normal">A</mi><mn mathvariant="normal">2</mn></mrow></msub></mfrac><mo>=</mo><mfrac><mrow><mn>4</mn><mrow><mo stretchy="true" form="prefix">(</mo><mn>128</mn><mo>+</mo><mn>128</mn><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mn>256</mn></mfrac><mo>=</mo><mn>4</mn></mrow><annotation encoding="application/x-tex">\frac{C_{\mathrm{MSA}}}{C_{\mathrm{MSA2}}}=\frac{4(128+128)}{256}=4</annotation></semantics></math></p>
+<p>例如 68 层、100 万 token 的 MSA2 主 KV FP8 裸数据约
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>68</mn><mo>×</mo><msup><mn>10</mn><mn>6</mn></msup><mo>×</mo><mn>256</mn><mo>=</mo><mn>17.408</mn></mrow><annotation encoding="application/x-tex">68\times10^6\times256=17.408</annotation></semantics></math>
+GB（约 16.21 GiB）。这是单序列完整主 KV
+的逻辑存储量，不含索引、scale、对齐、复制及运行缓冲，也不代表 GPU
+必须驻留全部。</p>
+<h2 id="section-3">三、Index Branch：多头
+Max-Max 与学习式池化</h2>
+<p>MSA2 使用 16 个索引 Q head 和一个共享 K head，索引维度 128。与 MSA
+的不同之处在于所有 128 个主 Q head
+共用同一批选中块，为硬件创造较大的数据复用机会，而多头索引仍有机会识别不同类型的信息。</p>
+<p>先将每 4 个相邻索引 key 池化成一个 key。设
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>a</mi><annotation encoding="application/x-tex">a</annotation></semantics></math>
+是每层训练得到的探针向量：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>w</mi><mi>j</mi></msub><mo>=</mo><mfrac><mrow><mo>exp</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>a</mi><mo>⋅</mo><msubsup><mi>k</mi><mi>j</mi><mi>I</mi></msubsup><mi>/</mi><msqrt><msub><mi>d</mi><mi>I</mi></msub></msqrt><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mrow><munder><mo>∑</mo><mrow><mi>t</mi><mo>∈</mo><msub><mi>𝒲</mi><mi>g</mi></msub></mrow></munder><mo>exp</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>a</mi><mo>⋅</mo><msubsup><mi>k</mi><mi>t</mi><mi>I</mi></msubsup><mi>/</mi><msqrt><msub><mi>d</mi><mi>I</mi></msub></msqrt><mo stretchy="true" form="postfix">)</mo></mrow></mrow></mfrac><mo>,</mo><mspace width="2.0em"></mspace><msubsup><mover><mi>k</mi><mo accent="true">‾</mo></mover><mi>g</mi><mi>I</mi></msubsup><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>∈</mo><msub><mi>𝒲</mi><mi>g</mi></msub></mrow></munder><msub><mi>w</mi><mi>j</mi></msub><msubsup><mi>k</mi><mi>j</mi><mi>I</mi></msubsup></mrow><annotation encoding="application/x-tex">w_j=\frac{\exp(a\cdot k^I_j/\sqrt{d_I})}{\sum_{t\in\mathcal W_g}\exp(a\cdot k^I_t/\sqrt{d_I})},\qquad \bar k^I_g=\sum_{j\in\mathcal W_g} w_j k^I_j</annotation></semantics></math></p>
+<p>注意这是<strong>索引 key 的压缩</strong>，不是主 KV
+在序列维度的压缩。相比简单平均，学习式权重能让重要 key
+在合并后继续突出。每个历史块有 16 个 token，因此对应 4 个池化索引
+key。</p>
+<p>对每个块，将所有索引 head 与块内所有窗口的打分取最大值：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>s</mi><mrow><mi>i</mi><mi>b</mi></mrow></msub><mo>=</mo><munder><mo>max</mo><mi>h</mi></munder><munder><mo>max</mo><mrow><mi>g</mi><mo>∈</mo><mi>b</mi></mrow></munder><mfrac><mrow><msubsup><mi>q</mi><mrow><mi>h</mi><mo>,</mo><mi>i</mi></mrow><mi>I</mi></msubsup><mo>⋅</mo><msubsup><mover><mi>k</mi><mo accent="true">‾</mo></mover><mi>g</mi><mi>I</mi></msubsup></mrow><msqrt><msub><mi>d</mi><mi>I</mi></msub></msqrt></mfrac><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>ℐ</mi><mi>i</mi></msub><mo>=</mo><msub><mo>TopK</mo><mi>b</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>s</mi><mrow><mi>i</mi><mi>b</mi></mrow></msub><mo>,</mo><mn>128</mn><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">s_{ib}=\max_h\max_{g\in b}\frac{q^I_{h,i}\cdot\bar k^I_g}{\sqrt{d_I}},\qquad \mathcal I_i=\operatorname{TopK}_b(s_{ib},128)</annotation></semantics></math></p>
+<p>例如三个池化窗口的两头分数分别为 (1,4,2) 和 (3,0,5)，则该块分数为
+5。排序不需要逐块先计算 softmax。跨头直接比较 logits 并非天然等价于逐头
+softmax
+后比较概率，因此论文同时约束各索引头分数的归一化尺度，并由训练提供监督。主
+attention 本身仍做真正的 softmax。</p>
+<figure>
+<img src="diagrams/msa2-index.svg"
+alt="索引压缩：16 个历史 token 对应 4 个池化索引 key" />
+<figcaption aria-hidden="true">索引压缩：16 个历史 token 对应 4
+个池化索引 key</figcaption>
+</figure>
+<h2 id="section-4">四、为什么从 128-token
+块改成 16-token 块？</h2>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>配置</th>
+<th>块大小 B</th>
+<th>Top-K 块数</th>
+<th>核心 token 预算</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>MSA（每组）</td>
+<td>128</td>
+<td>16</td>
+<td>2,048</td>
+</tr>
+<tr class="even">
+<td>MSA2（所有头共用）</td>
+<td>16</td>
+<td>128</td>
+<td>2,048</td>
+</tr>
+</tbody>
+</table></div>
+<p>相同的 token
+预算，较小块可以更精准地命中散落的历史信息，减少读取无关邻居的机会。但通常小块带来更多索引、调度和不规则读取。MSA2
+用更大的 Q/KV 头比和共享 KV 提升矩阵运算与 IO
+的比例，使细块具有实际硬件效率。</p>
+<p>另一个很巧妙的设计是 16-token 块在 FP8 的主 KV 布局中恰好为：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>16</mn><mo>×</mo><mn>256</mn><mo>×</mo><mn>1</mn><mspace width="0.167em"></mspace><mtext mathvariant="normal">B</mtext><mo>=</mo><mn>4096</mn><mspace width="0.167em"></mspace><mtext mathvariant="normal">B</mtext><mo>=</mo><mn>4</mn><mspace width="0.167em"></mspace><mtext mathvariant="normal">KiB</mtext></mrow><annotation encoding="application/x-tex">16\times256\times1\,\text{B}=4096\,\text{B}=4\,\text{KiB}</annotation></semantics></math></p>
+<p>于是一个主注意力历史块与一个 SSD
+读单元对齐，可以一块一读，特别适合下文的 MFlashKV。量化 scale
+等额外元数据需按真实实现处理。</p>
+<h2 id="section-5">五、2-layer
+lookahead：提前准备真正的 KV 读取集合</h2>
+<p>传统稀疏 attention 的依赖是当前层输入 → 索引 → KV gather → 主
+attention。若历史 KV 在 SSD 中，即使 IO
+是异步的，发起时机太晚仍需要等待。</p>
+<p>MSA2 修改目标层
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>n</mi><annotation encoding="application/x-tex">n</annotation></semantics></math>
+的索引支路，让它读取第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>n</mi><mo>−</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">n-2</annotation></semantics></math>
+层 attention 后、MoE 前的残差
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi><msub><mi>′</mi><mrow><mi>n</mi><mo>−</mo><mn>2</mn></mrow></msub></mrow><annotation encoding="application/x-tex">x&#39;_{n-2}</annotation></semantics></math>，但仍使用第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>n</mi><annotation encoding="application/x-tex">n</annotation></semantics></math>
+层自己的归一化与索引参数：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>x</mi><mi>n</mi><mi>I</mi></msubsup><mo>=</mo><msub><mo>RMSNorm</mo><mi>n</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><mo>stopgrad</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><msub><mi>′</mi><mrow><mi>n</mi><mo>−</mo><mn>2</mn></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">x_n^I=\operatorname{RMSNorm}_n(\operatorname{stopgrad}(x&#39;_{n-2}))</annotation></semantics></math></p>
+<p>索引器早出结果时，GPU 还在计算前面的 MoE
+和中间层。这段时间可用于选择和预取。第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>n</mi><annotation encoding="application/x-tex">n</annotation></semantics></math>
+层主 attention 依旧使用自己的正常 Q 和
+KV；前两层因没有足够的前置层，继续使用自己的输入。</p>
+<figure>
+<img src="diagrams/msa2-lookahead.svg"
+alt="两层提前选择：目标层独立索引与前序计算重叠" />
+<figcaption
+aria-hidden="true">两层提前选择：目标层独立索引与前序计算重叠</figcaption>
+</figure>
+<p>它不是预测某个未来 token，也不是把前一层的 Top-K
+直接复用。索引结果是训练时就定义好的实际选择，目标层无需再做一次精确索引去修正猜测。注意：需要训练适配，不能简单将未训练好的模型索引器往前挪两层。</p>
+<h2 id="section-6">六、性能与边界</h2>
+<p>MSA2 主 attention 固定 token
+预算，索引仍要遍历压缩后的历史，因此简化复杂度为：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>F</mi><mrow><mi mathvariant="normal">p</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">f</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">l</mi></mrow></msub><mo>∼</mo><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>L</mi><mn>2</mn></msup><mi>/</mi><mi>C</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>+</mo><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mi>k</mi><mi>B</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>F</mi><mrow><mi mathvariant="normal">d</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">c</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">e</mi></mrow></msub><mo>∼</mo><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mi>/</mi><mi>C</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>+</mo><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>k</mi><mi>B</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">F_{\mathrm{prefill}}\sim O(L^2/C)+O(LkB),\qquad F_{\mathrm{decode}}\sim O(L/C)+O(kB)</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>C</mi><mo>=</mo><mn>4</mn></mrow><annotation encoding="application/x-tex">C=4</annotation></semantics></math>
+是索引池化比。这里忽略头数变化和实际矩阵维度，不能拿复杂度式直接预测倍数。</p>
+<ul>
+<li>主 KV 减至 MSA 的 1/4（相同存储精度、主分支）。</li>
+<li>原论文报告 FP8 sparse-attention kernel 的 TFLOP/s 分别达到 MSA 的
+4.48 倍（prefill）和 8.00
+倍（decode）；是计算内核的吞吐，不是模型端到端生成速度。</li>
+<li>M4 还使用上下文并行训练系统 MagiSparse
+来降低大规模长序列训练的通信成本。它与 MFlashKV 的 decode
+存储系统不是一个东西。</li>
+<li>在 12 月 28 日的 <a
+href="https://inferencex.semianalysis.com/news/2026-12-28-minimax-m4-gb300-official-preview-sglang">InferenceX
+GB300 NVL72 / SGLang 测试</a> 中公布了 M4 机柜级 Agent
+编程负载曲线；不能把整柜吞吐或单会话速度理解成一张 GPU 的性能。</li>
+</ul>
+<h2 id="section-7">七、与 CSA2 的异同</h2>
+<p>两者都试图优化长上下文的 KV 缓存和索引成本，但方向不一样。<a
+href="csa2.html">CSA2</a> 对主历史表示做序列压缩，并共享部分跨层
+KV、索引乃至 Top-K；MSA2 尽量保留每个原始 token 的主 KV，通过同层 K/V
+共享和索引 key 池化压小表示，同时把目标层的选块计算移到前面。</p>
+<p><strong>速记：MSA2 = Shared-KV MQA + 16-token 块 + 4 倍索引池化 +
+提前两层的真正 Top-K。</strong> 这些设计可以单独讨论，而将完整历史放到
+SSD 则属于配套推理系统 <a href="mflashkv.html">MFlashKV</a>。</p>
+<h2 id="section-8">八、原始资料</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2612.07395">MiniMax Sparse Attention
+2，2026 年 12 月</a>，重点看 §2.2、§3.1–3.4、§4。</li>
+<li><a href="https://arxiv.org/abs/2612.11484">MiniMax-M4
+技术报告</a>。</li>
+<li><a href="https://github.com/MiniMax-AI/MSA">MSA / MSA2
+官方内核仓库</a>。</li>
+<li>延伸阅读：<a href="msa.html">MSA</a>、<a
+href="mflashkv.html">MFlashKV</a>、<a href="csa2.html">CSA2</a>、<a
+href="gqa.html">GQA/MQA</a>。</li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="msa.html"><small>上一篇</small>MSA · MiniMax 稀疏注意力</a><a href="swa.html"><small>下一篇</small>SWA · 滑动窗口注意力</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>
