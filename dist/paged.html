@@ -1,0 +1,73 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PagedAttention · 分页注意力 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、KV Cache 为什么难管理？</a><a href="#section-2">二、Block Table 怎么工作？</a><a href="#section-3">三、怎样减少浪费？</a><a href="#section-4">四、前缀共享与 Copy-on-Write</a><a href="#section-5">五、它不是缓存压缩</a><a href="#section-6">六、和 Continuous Batching
+的关系</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="currentlink" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 推理系统 / PagedAttention</p><header class="article-hero"><div class="eyebrow">推理系统 · 图文详解</div><h1>PagedAttention：分页注意力</h1><p class="alias">PagedAttention</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、KV Cache 为什么难管理？</a><a href="#section-2">二、Block Table 怎么工作？</a><a href="#section-3">三、怎样减少浪费？</a><a href="#section-4">四、前缀共享与 Copy-on-Write</a><a href="#section-5">五、它不是缓存压缩</a><a href="#section-6">六、和 Continuous Batching
+的关系</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、KV Cache 为什么难管理？</h2>
+<p>LLM 服务端不知道每个请求最终会生成多少
+token。若为每个请求预分配最大上下文的连续
+KV，短请求浪费大量显存；如果按需扩张连续区域，又可能遇到外部碎片、复制或重新分配的问题。并发越大，长度差异越大，浪费越显著。</p>
+<p>PagedAttention 来自 vLLM
+的服务系统设计，类比操作系统虚拟内存：逻辑序列连续，但存储在显存中的物理
+block 可以不连续。</p>
+<figure>
+<img src="diagrams/paged.svg"
+alt="逻辑 KV block 到物理显存 block 的映射" />
+<figcaption aria-hidden="true">逻辑 KV block 到物理显存 block
+的映射</figcaption>
+</figure>
+<h2 id="section-2">二、Block Table 怎么工作？</h2>
+<p>设 block size=16 token，请求 A 已有 40 token：</p>
+<ul>
+<li>逻辑块 A0/A1/A2 覆盖 0–15、16–31、32–47（最后只使用前 8
+个位置）。</li>
+<li>分配任意空闲物理块，例如 P7/P2/P12。</li>
+<li>A 的 block table 记 [7,2,12]。</li>
+</ul>
+<p>读取第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+个 token 的 KV 时：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">logical block</mtext><mo>=</mo><mo stretchy="false" form="prefix">⌊</mo><mi>t</mi><mi>/</mi><mi>b</mi><mo stretchy="false" form="postfix">⌋</mo><mo>,</mo><mspace width="1.0em"></mspace><mtext mathvariant="normal">offset</mtext><mo>=</mo><mi>t</mi><mrow><mspace width="0.222em"></mspace><mo>mod</mo><mspace width="0.222em"></mspace><mi>b</mi></mrow></mrow><annotation encoding="application/x-tex">\text{logical block}=\lfloor t/b\rfloor,\quad\text{offset}=t\bmod b</annotation></semantics></math></p>
+<p>其中
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>b</mi><annotation encoding="application/x-tex">b</annotation></semantics></math>
+是块的 token 容量。内核通过 block table 找到物理地址，再按 offset
+读取该层的 KV。</p>
+<h2 id="section-3">三、怎样减少浪费？</h2>
+<p>如果请求最大允许 4,096 token，却只用了 40 token，以 16 token
+块为例，只占 48 token 的 cache 容量，而不是 4,096。最后一块未使用位置为
+8。一个长度
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>
+的请求分配量约为：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>L</mi><mrow><mi>a</mi><mi>l</mi><mi>l</mi><mi>o</mi><mi>c</mi><mi>a</mi><mi>t</mi><mi>e</mi><mi>d</mi></mrow></msub><mo>=</mo><mi>b</mi><mo stretchy="false" form="prefix">⌈</mo><mi>L</mi><mi>/</mi><mi>b</mi><mo stretchy="false" form="postfix">⌉</mo></mrow><annotation encoding="application/x-tex">L_{allocated}=b\lceil L/b\rceil</annotation></semantics></math></p>
+<p>单请求因尾块对齐浪费不足一个
+block（如果还有额外预留和状态，要另计）。这避免按最大长度占用全部内存，支持在服务中动态加入、完成请求以及回收
+block。</p>
+<h2 id="section-4">四、前缀共享与 Copy-on-Write</h2>
+<p>若两个请求共享同一个 token
+前缀，且模型配置一致，就可共享已计算的物理块。假设共用前 32
+token（两个块），A 与 B 要生成不同
+token，只需为后续位置分配自己的块。若最后一个正在追加的块被两个请求共享，必须先复制这一块，而不是写入共同区域，否则两个序列会互相污染。</p>
+<p>引用计数管理共享 block 的生命周期；没有引用时回收或按策略留作 Prefix
+Cache。</p>
+<h2 id="section-5">五、它不是缓存压缩</h2>
+<p>PagedAttention 不改变 KV 元素数、head 数、精度，也不减少模型
+attention 所需的 token，避免将分页和 MLA
+混淆。它降低的是内存管理浪费和重复存储，让相同 GPU
+能容纳更多并发，吞吐因而提升。落到实际
+kernel，要处理地址翻译、非连续布局、数据对齐、分块与稀疏 gather。</p>
+<h2 id="section-6">六、和 Continuous Batching
+的关系</h2>
+<p>Continuous Batching 允许每个 decode iteration
+重新组合未完成请求与新请求，而不等待整批结束。分页 KV
+是实现动态调度的重要基础。</p>
+<p>块大小太大时尾块浪费增加；太小时 block table
+和访问开销增加。选择需要看实际序列长度、并发策略、硬件和实现限制。观察
+GPU KV block 使用率、抢占/换出频率、prefix hit
+rate、延迟分位数，而不是只比较理论容量。</p>
+<p><strong>记忆点：</strong> PagedAttention 解决“KV
+该放在哪、如何共享和回收”，不是“KV 本身存多小”。</p>
+<h2 id="section-7">原始资料</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2309.06180">Efficient Memory
+Management for Large Language Model Serving with
+PagedAttention（2023）</a></li>
+<li><a href="https://github.com/vllm-project/vllm">vLLM 项目</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="flash.html"><small>上一篇</small>FlashAttention · 融合分块注意力</a><a href="prefix.html"><small>下一篇</small>Prefix Cache · 前缀缓存</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

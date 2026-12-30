@@ -1,0 +1,63 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SWA · 滑动窗口注意力 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、从全历史到局部滑动窗口</a><a href="#section-2">二、因果 Mask 怎样变化？</a><a href="#section-3">三、成本与 KV Cache</a><a href="#section-4">四、窗口那么短，还能理解长文吗？</a><a href="#section-5">五、为什么与全局或压缩
+Attention 混合？</a><a href="#section-6">六、推理注意事项</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="currentlink" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 注意力 / SWA</p><header class="article-hero"><div class="eyebrow">注意力 · 图文详解</div><h1>SWA：滑动窗口注意力</h1><p class="alias">Sliding Window Attention</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、从全历史到局部滑动窗口</a><a href="#section-2">二、因果 Mask 怎样变化？</a><a href="#section-3">三、成本与 KV Cache</a><a href="#section-4">四、窗口那么短，还能理解长文吗？</a><a href="#section-5">五、为什么与全局或压缩
+Attention 混合？</a><a href="#section-6">六、推理注意事项</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、从全历史到局部滑动窗口</h2>
+<p>SWA（Sliding Window
+Attention）不是内容相关的稀疏检索，而是预先规定每个 query 只能读取最近的
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>W</mi><annotation encoding="application/x-tex">W</annotation></semantics></math>
+个位置。很多语言关系和视频局部关系发生在相邻
+token，滑窗让资源成本不随整段序列持续增加。</p>
+<figure>
+<img src="diagrams/swa.svg" alt="全注意力与滑窗矩阵的可见范围" />
+<figcaption aria-hidden="true">全注意力与滑窗矩阵的可见范围</figcaption>
+</figure>
+<h2 id="section-2">二、因果 Mask 怎样变化？</h2>
+<p>标准因果 attention 的 query
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+可看
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mo>≤</mo><mi>t</mi></mrow><annotation encoding="application/x-tex">s\le t</annotation></semantics></math>。滑窗条件则为：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>max</mo><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mi>t</mi><mo>−</mo><mi>W</mi><mo>+</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>≤</mo><mi>s</mi><mo>≤</mo><mi>t</mi></mrow><annotation encoding="application/x-tex">\max(1,t-W+1)\le s\le t</annotation></semantics></math></p>
+<p>示例
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>=</mo><mn>4</mn></mrow><annotation encoding="application/x-tex">W=4</annotation></semantics></math>，第
+6 个 token 读取位置 3、4、5、6；第 7 个 token 读取
+4、5、6、7。每步前移一个位置。</p>
+<p>在这种层中，早于窗口的数据不会直接参与未来 query
+的该层注意力，除非另有 attention sink、全局 key 等特殊设计。</p>
+<h2 id="section-3">三、成本与 KV Cache</h2>
+<p>固定头数和维度，整个 prefill 核心配对上界
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mi>W</mi></mrow><annotation encoding="application/x-tex">LW</annotation></semantics></math>，逐
+token decode 每头最多
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>W</mi><annotation encoding="application/x-tex">W</annotation></semantics></math>
+个配对。滑窗层只需存：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>M</mi><mrow><mi>S</mi><mi>W</mi><mi>A</mi></mrow></msub><mo>=</mo><mn>2</mn><mi>B</mi><mi>N</mi><msub><mi>H</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><mi>d</mi><mo>min</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mo>,</mo><mi>W</mi><mo stretchy="true" form="postfix">)</mo></mrow><mi>b</mi></mrow><annotation encoding="application/x-tex">M_{SWA}=2BNH_{kv}d\min(L,W)b</annotation></semantics></math></p>
+<p>设 32 层、8 KV heads、128 维、BF16、窗口 4096，单序列即使上下文达到
+131,072 token，纯滑窗 KV 的理想缓存也只有 0.5 GiB，而普通全局 GQA 是 16
+GiB。注意若有全局层，两类层的 KV 必须分别计算再相加。</p>
+<h2 id="section-4">四、窗口那么短，还能理解长文吗？</h2>
+<p>堆叠多层滑窗，上一层局部输出本身包含更早信息。理想情况下，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>n</mi><annotation encoding="application/x-tex">n</annotation></semantics></math>
+层的依赖路径可覆盖约
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>+</mo><mi>n</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>W</mi><mo>−</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">1+n(W-1)</annotation></semantics></math>
+个 token。比如窗口 4、3 层，理论最长跨 10 个位置。</p>
+<p>但“有依赖路径”不等于能够可靠检索任意一个过往细节。反复局部聚合可能丢失信息，实际有效上下文和任务准确率由训练、架构决定。不能用窗口乘层数直接宣布模型的有效上下文。</p>
+<h2 id="section-5">五、为什么与全局或压缩
+Attention 混合？</h2>
+<p>一种方式是交错局部层和全局层，让少数全局层让远距信息直接交换。另一种方式是把全局历史压缩后和局部原始窗口一起使用，如
+CSA/CSA2。</p>
+<p>以 CSA2 为例，保留每层独立 SWA
+KV，保证近期上下文不经过序列压缩；再从全局主 cache 选择远处条目。局部 KV
+可使用 FP8 等量化格式；未压缩 token 维度并不等于全精度。</p>
+<h2 id="section-6">六、推理注意事项</h2>
+<p>滑窗需要 kernel 的 mask 与 KV cache 管理一起正确实施。如果只是给全量
+score 矩阵加 mask，但依然分配全历史
+KV，则数学范围减少却无法充分降低显存与 IO。Ring buffer /
+分页管理可以保留窗口而回收旧块。Prefix Cache
+和局部层回放的设计也需要考虑恢复时的边界。</p>
+<p><strong>一句话：</strong> SWA
+把位置范围变成固定窗口，性能稳定，但不能替代全局记忆。</p>
+<h2 id="section-7">原始资料</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2310.06825">Mistral
+7B（2023），Sliding Window Attention</a></li>
+<li><a href="https://arxiv.org/abs/2609.19969">DeepSeek-V4.1-Flash，CSA2
+与 SWA Bounded Replay</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="dsa.html"><small>上一篇</small>DSA · DeepSeek 稀疏注意力</a><a href="csa.html"><small>下一篇</small>CSA / HCA · 压缩稀疏 / 高压缩注意力</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

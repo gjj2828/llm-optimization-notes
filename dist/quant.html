@@ -1,0 +1,94 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quantization · 量化 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、量化优化的是哪个维度？</a><a href="#section-2">二、整数均匀量化最直观的公式</a><a href="#section-3">三、权重大小如何算？</a><a href="#section-4">四、为什么有不同量化算法？</a><a href="#section-5">五、精度越低是否越快？</a><a href="#section-6">六、与其它 KV 优化如何叠加？</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="currentlink" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 数值精度 / Quantization</p><header class="article-hero"><div class="eyebrow">数值精度 · 图文详解</div><h1>Quantization：量化</h1><p class="alias">Quantization</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、量化优化的是哪个维度？</a><a href="#section-2">二、整数均匀量化最直观的公式</a><a href="#section-3">三、权重大小如何算？</a><a href="#section-4">四、为什么有不同量化算法？</a><a href="#section-5">五、精度越低是否越快？</a><a href="#section-6">六、与其它 KV 优化如何叠加？</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、量化优化的是哪个维度？</h2>
+<p>模型在 GPU 上的成本包括权重、激活、KV
+Cache、通信与临时工作区。量化让一部分数值使用更低的位宽，降低容量和读取流量；硬件原生低精度计算还可能提升吞吐。</p>
+<p>三种常见对象：W（Weights，权重），A（Activations，激活）和 KV
+Cache。W4A16 表示 4bit 权重、16bit 激活，不代表 KV 也变成
+4bit。W8A8、FP8、NVFP4 和 MXFP4 的硬件与尺度布局不同。</p>
+<figure>
+<img src="diagrams/quant.svg"
+alt="实数映射到低精度编码、scale 与计算路径" />
+<figcaption aria-hidden="true">实数映射到低精度编码、scale
+与计算路径</figcaption>
+</figure>
+<h2 id="section-2">二、整数均匀量化最直观的公式</h2>
+<p>以每组对称 INT4（演示范围 -7 到 7）为例，令最大绝对值
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>a</mi><mo>=</mo><mo>max</mo><mrow><mo stretchy="true" form="prefix">|</mo><mi>x</mi><mo stretchy="true" form="postfix">|</mo></mrow></mrow><annotation encoding="application/x-tex">a=\max|x|</annotation></semantics></math>，scale
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mo>=</mo><mi>a</mi><mi>/</mi><mn>7</mn></mrow><annotation encoding="application/x-tex">s=a/7</annotation></semantics></math>：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>=</mo><mrow><mi mathvariant="normal">c</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">p</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">u</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mi>/</mi><mi>s</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mi>−</mi><mn>7</mn><mo>,</mo><mn>7</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="1.0em"></mspace><mover><mi>x</mi><mo accent="true">̂</mo></mover><mo>=</mo><mi>s</mi><mi>q</mi></mrow><annotation encoding="application/x-tex">q=\mathrm{clip}(\mathrm{round}(x/s),-7,7),\quad \hat x=sq</annotation></semantics></math></p>
+<p>如一组数值 [-1.4,-0.5,0.3,1.8]，取
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mo>=</mo><mn>1.8</mn><mi>/</mi><mn>7</mn><mo>≈</mo><mn>0.2571</mn></mrow><annotation encoding="application/x-tex">s=1.8/7\approx0.2571</annotation></semantics></math>，量化结果约为
+[-5,-2,1,7]，重构约 [-1.286,-0.514,0.257,1.8]。不同范围、zero
+point、四舍五入规则会改变误差。</p>
+<p>这里的 scale 是额外信息。FP8/FP4
+使用浮点码表及不同指数/尾数，对小值与大值的表达不均匀，也常结合块级
+scale，不是简单的整数均匀格点。</p>
+<h2 id="section-3">三、权重大小如何算？</h2>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>M</mi><mrow><mi>w</mi><mi>e</mi><mi>i</mi><mi>g</mi><mi>h</mi><mi>t</mi><mo>,</mo><mi>r</mi><mi>a</mi><mi>w</mi></mrow></msub><mo>=</mo><mi>P</mi><mfrac><mrow><mi>b</mi><mi>i</mi><mi>t</mi></mrow><mn>8</mn></mfrac></mrow><annotation encoding="application/x-tex">M_{weight,raw}=P\frac{bit}{8}</annotation></semantics></math></p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>70B 参数（70×10⁹）</th>
+<th style="text-align: right;">理论裸权重</th>
+<th style="text-align: right;">GiB</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>BF16 / FP16</td>
+<td style="text-align: right;">140 GB</td>
+<td style="text-align: right;">130.4</td>
+</tr>
+<tr class="even">
+<td>8bit</td>
+<td style="text-align: right;">70 GB</td>
+<td style="text-align: right;">65.2</td>
+</tr>
+<tr class="odd">
+<td>4bit</td>
+<td style="text-align: right;">35 GB</td>
+<td style="text-align: right;">32.6</td>
+</tr>
+</tbody>
+</table></div>
+<p>如果每 128 个权重存一个 FP16 scale（仅举例），额外成本
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2</mn><mi>/</mi><mn>128</mn><mo>=</mo><mn>0.015625</mn></mrow><annotation encoding="application/x-tex">2/128=0.015625</annotation></semantics></math>
+bytes/weight，70B 约 1.094 GB。实际文件还可包含 zero
+point、特殊格式、未量化层和 metadata。</p>
+<p>权重量化不代表 FP16 KV 或 activations 也缩小，需分项算总显存。</p>
+<h2 id="section-4">四、为什么有不同量化算法？</h2>
+<ul>
+<li><strong>PTQ（Post-Training
+Quantization）</strong>：训练后将权重量化，通过校准数据寻找合适尺度/裁剪；部署门槛较低。AWQ
+利用 activation 统计保护重要权重通道；GPTQ
+利用二阶信息近似做逐层误差补偿。</li>
+<li><strong>QAT（Quantization-Aware
+Training）</strong>：训练时模拟或适配量化误差，让权重/表示适应目标精度。</li>
+<li><strong>动态激活量化</strong>：在推理中根据 activations 计算
+scale；代价是运行时量化与数据流开销。</li>
+<li><strong>KV Cache 量化</strong>：保存或传输低精度 KV，attention
+时可能按需反量化。对超长上下文非常有效，但要关注不同层和分布的精度。</li>
+</ul>
+<h2 id="section-5">五、精度越低是否越快？</h2>
+<p>不是。W4A16 可能只降低权重读取量，GEMM 仍在 BF16
+执行，需要反量化；GPU 原生支持的低精度计算可提升理论 TOPS，但
+packing、scale、对齐、内核支持和矩阵形状决定实际收益。大 batch
+的吞吐提升和小 batch 的 decode 延迟提升可能完全不同。</p>
+<p>用 task accuracy、困惑度、显存峰值、prefill TPS、decode
+TPS、延迟分位数一起评估。模型文件的 GGUF Q4_K_M 与某厂 FP4 accelerator
+kernel 不应只凭“4bit”判断完全等价。</p>
+<h2 id="section-6">六、与其它 KV 优化如何叠加？</h2>
+<p>对于 GQA/MLA，结构先决定每条 KV 元素数量；CSA/CSA2
+再减少历史条目或跨层重复；FP4 KV
+进一步减少每元素平均字节。计算文档给出的 bytes/token
+应把所有适用维度一起考虑。</p>
+<p><strong>记忆点：</strong> 先问量化的是 W、A 还是
+KV，再问码本、分组尺度、kernel 和硬件是否匹配。</p>
+<h2 id="section-7">原始资料</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2306.00978">AWQ: Activation-aware
+Weight Quantization</a></li>
+<li><a href="https://arxiv.org/abs/2210.17323">GPTQ</a></li>
+<li><a href="https://arxiv.org/abs/2609.19969">DeepSeek-V4.1-Flash
+§2.4.4 FP4 Main KV Cache</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="prefix.html"><small>上一篇</small>Prefix Cache · 前缀缓存</a><a href="spec.html"><small>下一篇</small>Speculative Decoding · 投机解码</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

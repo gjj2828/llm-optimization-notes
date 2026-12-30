@@ -1,0 +1,941 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CSA2 · 压缩稀疏注意力 2 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、先理解 CSA2
+要解决什么问题</a><a href="#section-2">二、CSA2 的核心工作流程</a><a href="#section-3">三、CSA2 相比
+CSA，究竟改进了什么？</a><a href="#section-4">四、最重要的改进：跨层 KV
+Cache 共享</a><a href="#section-5">五、分层稀疏索引器（Hierarchical
+Sparse Indexer）</a><a href="#section-6">六、CSA2 在
+DeepSeek-V4.1-Flash 中的具体配置</a><a href="#section-7">七、CSA2
+到底能够节省多少显存和计算？</a><a href="#section-8">八、CSA2
+与其他注意力机制的区别</a><a href="#section-9">九、CSA2 有什么局限性？</a><a href="#section-10">十、总结：CSA2
+最核心的创新是什么？</a><a href="#section-11">参考资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="currentlink" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 注意力 / CSA2</p><header class="article-hero"><div class="eyebrow">注意力 · 图文详解</div><h1>CSA2：压缩稀疏注意力 2</h1><p class="alias">Compressed Sparse Attention 2</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（11 节）</summary><nav><a href="#section-1">一、先理解 CSA2
+要解决什么问题</a><a href="#section-2">二、CSA2 的核心工作流程</a><a href="#section-3">三、CSA2 相比
+CSA，究竟改进了什么？</a><a href="#section-4">四、最重要的改进：跨层 KV
+Cache 共享</a><a href="#section-5">五、分层稀疏索引器（Hierarchical
+Sparse Indexer）</a><a href="#section-6">六、CSA2 在
+DeepSeek-V4.1-Flash 中的具体配置</a><a href="#section-7">七、CSA2
+到底能够节省多少显存和计算？</a><a href="#section-8">八、CSA2
+与其他注意力机制的区别</a><a href="#section-9">九、CSA2 有什么局限性？</a><a href="#section-10">十、总结：CSA2
+最核心的创新是什么？</a><a href="#section-11">参考资料</a></nav></details></div><article class="article-body"><p>CSA2 全称是 <strong>Compressed Sparse Attention
+2（第二代压缩稀疏注意力）</strong>，是 DeepSeek-V4.1-Flash
+使用的一种注意力机制。</p>
+<p>它的核心目标是解决 Transformer 在超长上下文场景下的两个问题：</p>
+<ol type="1">
+<li><strong>KV Cache 太大</strong>：上下文越长，需要存储的历史
+Key、Value 越多，GPU HBM 容量很容易成为瓶颈。</li>
+<li><strong>Attention 计算量太大</strong>：生成每个新 Token 时，传统
+Attention 都需要读取大量历史 KV，导致显存带宽消耗巨大。</li>
+</ol>
+<p>CSA2 的思路不是简单地丢弃历史 Token，而是结合三种优化：</p>
+<ul>
+<li><strong>序列维度压缩</strong>：把多个历史 Token 合并成一个 KV
+条目。</li>
+<li><strong>层间 KV 共享</strong>：多个 Transformer 层共享同一份压缩 KV
+Cache。</li>
+<li><strong>层间索引复用</strong>：多个层复用其他层计算出的 Top-K
+索引，减少重复索引计算。</li>
+</ul>
+<p>此外，它还引入了分层稀疏索引器，进一步降低超长上下文下的索引开销。</p>
+<p>下面从原理、计算流程、层间共享、复杂度和实际部署几个方面展开。</p>
+<hr>
+<h2 id="section-1">一、先理解 CSA2
+要解决什么问题</h2>
+<h3 id="传统-attention-的问题">1. 传统 Attention 的问题</h3>
+<p>标准 Transformer 的 Self-Attention 可以表示为：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mi>t</mi><mi>t</mi><mi>e</mi><mi>n</mi><mi>t</mi><mi>i</mi><mi>o</mi><mi>n</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mi>S</mi><mi>o</mi><mi>f</mi><mi>t</mi><mi>m</mi><mi>a</mi><mi>x</mi><mrow><mo stretchy="true" form="prefix">(</mo><mfrac><mrow><mi>Q</mi><msup><mi>K</mi><mi>T</mi></msup></mrow><msqrt><mi>d</mi></msqrt></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><mi>V</mi></mrow><annotation encoding="application/x-tex">
+Attention(Q,K,V)=Softmax\left(\frac{QK^T}{\sqrt{d}}\right)V
+</annotation></semantics></math></p>
+<p>假设上下文长度为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>。</p>
+<p>对于一个新生成的 Token，它需要与之前的所有 Token 进行 Attention：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>O</mi><mi>t</mi></msub><mo>=</mo><mi>A</mi><mi>t</mi><mi>t</mi><mi>e</mi><mi>n</mi><mi>t</mi><mi>i</mi><mi>o</mi><mi>n</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>Q</mi><mi>t</mi></msub><mo>,</mo><msub><mi>K</mi><mrow><mn>1</mn><mo>:</mo><mi>t</mi></mrow></msub><mo>,</mo><msub><mi>V</mi><mrow><mn>1</mn><mo>:</mo><mi>t</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+O_t=Attention(Q_t,K_{1:t},V_{1:t})
+</annotation></semantics></math></p>
+<p>也就是说，每生成一个 Token，都需要读取整个历史 KV Cache。</p>
+<p>例如：</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>上下文长度</th>
+<th style="text-align: right;">每个新 Token 需要访问的历史 KV</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>8K</td>
+<td style="text-align: right;">8K</td>
+</tr>
+<tr class="even">
+<td>32K</td>
+<td style="text-align: right;">32K</td>
+</tr>
+<tr class="odd">
+<td>128K</td>
+<td style="text-align: right;">128K</td>
+</tr>
+<tr class="even">
+<td>512K</td>
+<td style="text-align: right;">512K</td>
+</tr>
+<tr class="odd">
+<td>1M</td>
+<td style="text-align: right;">1M</td>
+</tr>
+</tbody>
+</table></div>
+<p>这会产生两个直接问题：</p>
+<p><strong>计算量随上下文长度增长。</strong></p>
+<p>每生成一个 Token，Attention 计算量大致与
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+成正比。</p>
+<p><strong>KV Cache 占用也随上下文长度增长。</strong></p>
+<p>传统 MHA/GQA 架构中，KV Cache 通常需要为每层保存历史 K、V。</p>
+<p>即使采用 MLA 等技术压缩每个 Token 的 KV 表示，只要仍然保存每个 Token
+的 KV，缓存总量依然与上下文长度成正比。</p>
+<p>CSA2 就是针对这些问题设计的。</p>
+<h3 id="csa2-的基本思路">2. CSA2 的基本思路</h3>
+<p>CSA2 将历史 KV 分成两部分：</p>
+<ul>
+<li>最近的一小段历史：保留原始 KV，使用滑动窗口注意力（SWA）。</li>
+<li>更早的历史：压缩成较少的 KV
+条目，然后通过索引器选择其中最重要的一部分。</li>
+</ul>
+<p>可以用下面的结构理解：</p>
+<figure>
+<img src="diagrams/csa2-flow.svg" alt="CSA2 全局与局部注意力的双路径" />
+<figcaption aria-hidden="true">CSA2
+全局与局部注意力的双路径</figcaption>
+</figure>
+<p>因此，一个 CSA2 层并不是只关注最近的 Token，也不是直接对所有历史
+Token 做完整 Attention。</p>
+<p>它同时使用：</p>
+<ol type="1">
+<li>最近的局部信息。</li>
+<li>从整个历史中选出的重要信息。</li>
+</ol>
+<p>这也是 CSA2 能够在显著缩小 KV Cache 的同时保留长距离信息的关键。</p>
+<p>DeepSeek 技术报告明确描述了这一设计：每个 Query 都会结合选出的主 KV
+条目和当前层的 SWA KV 计算 Attention。</p>
+<hr>
+<h2 id="section-2">二、CSA2 的核心工作流程</h2>
+<p>可以把 CSA2 分成三个主要环节。</p>
+<h3 id="历史-kv-压缩">1. 历史 KV 压缩</h3>
+<p>首先，需要把原始历史 Token 对应的 KV 压缩。</p>
+<p>假设原始序列是：</p>
+<p>原始序列为 T1、T2、…、T8。</p>
+<p>假设压缩比例为 2，那么可以理解为每两个 Token 合并成一个 KV 条目：</p>
+<figure>
+<img src="diagrams/compress2.svg" alt="每两条历史 KV 压缩成一个主 KV" />
+<figcaption aria-hidden="true">每两条历史 KV 压缩成一个主
+KV</figcaption>
+</figure>
+<p>原来 8 个 Token 对应 8 份 KV，现在只需要 4 个压缩条目。</p>
+<p>如果原始上下文长度为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>，压缩比例为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>，那么压缩后大约有：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>N</mi><mrow><mi>c</mi><mi>o</mi><mi>m</mi><mi>p</mi><mi>r</mi><mi>e</mi><mi>s</mi><mi>s</mi><mi>e</mi><mi>d</mi></mrow></msub><mo>=</mo><mfrac><mi>N</mi><mi>m</mi></mfrac></mrow><annotation encoding="application/x-tex">
+N_{compressed}=\frac{N}{m}
+</annotation></semantics></math></p>
+<p>例如：</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>原始上下文</th>
+<th style="text-align: right;">压缩比例</th>
+<th style="text-align: right;">压缩后条目数</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>128K</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">64K</td>
+</tr>
+<tr class="even">
+<td>128K</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">32K</td>
+</tr>
+<tr class="odd">
+<td>128K</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">16K</td>
+</tr>
+</tbody>
+</table></div>
+<p>注意，这里说的是 KV
+条目的数量，不代表一个压缩条目可以无损地还原成原来的多个 Token。</p>
+<p>它是通过模型学习得到的一种信息压缩表示。CSA2 实现可以使用可学习的
+gate 聚合投影值，图中以相邻位置分组作直观示意。</p>
+<p>另外，CSA2 的压缩比例并不一定是 2。DeepSeek-V4.1
+的实际架构中同时存在压缩和不压缩的配置。</p>
+<h3 id="indexer选择重要的历史-kv">2. Indexer：选择重要的历史 KV</h3>
+<p>压缩之后，还有一个问题：</p>
+<p>即使把 1M Token 压缩成 500K 个 KV 条目，数量仍然非常庞大。</p>
+<p>显然，也不能每次 Attention 都读取全部 500K 条目。</p>
+<p>因此 CSA2 引入了一个轻量级索引器（Indexer）。</p>
+<p>它的作用是：</p>
+<p><strong>根据当前 Query，从历史压缩 KV 中找出最值得关注的 Top-K
+条目。</strong></p>
+<p>其基本过程可以抽象为：</p>
+<p>首先产生索引器的 Query：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>Q</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi></mrow></msub><annotation encoding="application/x-tex">
+Q_{idx}
+</annotation></semantics></math></p>
+<p>再通过压缩后的主 KV 生成索引器的 Key：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>K</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi></mrow></msub><annotation encoding="application/x-tex">
+K_{idx}
+</annotation></semantics></math></p>
+<p>然后计算相关性分数：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>S</mi><mi>j</mi></msub><mo>=</mo><mi>S</mi><mi>c</mi><mi>o</mi><mi>r</mi><mi>e</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>Q</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi></mrow></msub><mo>,</mo><msub><mi>K</mi><mrow><mi>i</mi><mi>d</mi><mi>x</mi><mo>,</mo><mi>j</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+S_j=Score(Q_{idx},K_{idx,j})
+</annotation></semantics></math></p>
+<p>最后选出分数最高的 K 个条目：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>I</mi><mo>=</mo><mi>T</mi><mi>o</mi><mi>p</mi><mi>K</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>S</mi><mo>,</mo><mi>K</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+I=TopK(S,K)
+</annotation></semantics></math></p>
+<p>例如，假设：</p>
+<ul>
+<li>原始上下文：1M Token</li>
+<li>压缩比例：2</li>
+<li>压缩后：500K 个 KV 条目</li>
+<li>Top-K：512</li>
+</ul>
+<p>那么，每个 Query 就只选择 512 个重要的历史 KV 条目。</p>
+<p>需要注意：这里的 Top-K 是从压缩 KV 条目中选择，而不是直接从原始 Token
+中选择。</p>
+<p>如果每个压缩条目代表两个原始 Token，那么 512
+个压缩条目对应的原始信息覆盖量最多约为 1024 个 Token。</p>
+<p>不过，这并不意味着它们一定是连续的 1024 个 Token。</p>
+<p>它们可以分布在整个历史上下文的不同位置。</p>
+<h3 id="sparse-attention执行稀疏注意力">3. Sparse
+Attention：执行稀疏注意力</h3>
+<p>得到 Top-K 之后，就可以真正执行 Attention 了。</p>
+<p>CSA2 不会只使用被选出的历史 KV，还会保留最近的滑动窗口 KV。</p>
+<p>假设：</p>
+<ul>
+<li>Top-K = 512</li>
+<li>SWA Window = 128</li>
+</ul>
+<p>那么当前 Query 最终需要关注：</p>
+<figure>
+<img src="diagrams/csa2-flow.svg"
+alt="Top-K 历史与近期 SWA 一起参与主注意力" />
+<figcaption aria-hidden="true">Top-K 历史与近期 SWA
+一起参与主注意力</figcaption>
+</figure>
+<p>可以抽象表示为：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>O</mi><mi>t</mi></msub><mo>=</mo><mi>A</mi><mi>t</mi><mi>t</mi><mi>e</mi><mi>n</mi><mi>t</mi><mi>i</mi><mi>o</mi><mi>n</mi><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>Q</mi><mi>t</mi></msub><mo>,</mo><mi>K</mi><msub><mi>V</mi><mrow><mi>T</mi><mi>o</mi><mi>p</mi><mi>K</mi></mrow></msub><mo>∪</mo><mi>K</mi><msub><mi>V</mi><mrow><mi>S</mi><mi>W</mi><mi>A</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+O_t=Attention(
+Q_t,
+KV_{TopK}\cup KV_{SWA}
+)
+</annotation></semantics></math></p>
+<p>这里有两个重要特点：</p>
+<p><strong>第一，远距离信息通过压缩 KV 和 Top-K 获得。</strong></p>
+<p>不必读取全部历史 KV。</p>
+<p><strong>第二，最近的信息仍然保留未做序列压缩的局部 KV（数值精度可仍为
+FP8）。</strong></p>
+<p>避免因序列维度压缩而丢失近期信息细节。</p>
+<p>这就是 CSA2 的基本计算机制。</p>
+<hr>
+<h2 id="section-3">三、CSA2 相比
+CSA，究竟改进了什么？</h2>
+<p>这是理解 CSA2 最重要的部分。</p>
+<p>CSA2 不是简单地把 CSA
+的压缩比例调整一下，而是对压缩器、索引器和跨层缓存管理都做了改进。</p>
+<p>主要有四个方面。</p>
+<h3 id="改进-kv-压缩方式">1. 改进 KV 压缩方式</h3>
+<p>先看第一代 CSA。</p>
+<p>CSA 的压缩比例为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>
+时，会使用
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2</mn><mi>m</mi></mrow><annotation encoding="application/x-tex">2m</annotation></semantics></math>
+个原始 KV 条目产生一个主 KV 条目。</p>
+<p>但相邻压缩条目的输入存在重叠。</p>
+<p>例如，假设
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mo>=</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">m=2</annotation></semantics></math>，可以抽象成：</p>
+<figure>
+<img src="diagrams/overlap.svg" alt="CSA 相邻压缩条目输入重叠" />
+<figcaption aria-hidden="true">CSA 相邻压缩条目输入重叠</figcaption>
+</figure>
+<p>可以看到，C1 和 C2 都使用了 T3、T4。</p>
+<p>这种设计有助于保留局部信息，但也带来了额外的计算与实现复杂度。</p>
+<p>CSA 还使用绝对位置嵌入（APE），编码参与压缩的原始 KV
+条目在压缩过程中的位置。</p>
+<p>CSA2 对此进行了简化：</p>
+<ul>
+<li>去掉相邻压缩条目之间的输入重叠。</li>
+<li>去掉压缩时使用的绝对位置嵌入。</li>
+</ul>
+<p>这样，压缩过程更加简单，也有利于训练与推理实现。</p>
+<h3 id="indexer-k-不再单独压缩">2. Indexer K 不再单独压缩</h3>
+<p>这是另一个重要变化。</p>
+<p>在 CSA 中，主 KV 和索引器 K 存在相对独立的生成路径。</p>
+<p>CSA2 改成：</p>
+<p><strong>直接通过主 KV 投影得到索引器 K。</strong></p>
+<p>可以理解为：</p>
+<figure>
+<img src="diagrams/csa2-projection.svg" alt="主 KV 投影出索引器 K" />
+<figcaption aria-hidden="true">主 KV 投影出索引器 K</figcaption>
+</figure>
+<p>这样不需要再为索引器 K 设计一条独立的压缩路径。</p>
+<p>它的直接收益是：</p>
+<ul>
+<li>减少额外的压缩计算。</li>
+<li>简化 KV 缓存结构。</li>
+<li>方便不同层共享主 KV 和索引器 K。</li>
+</ul>
+<p>以上两项改进均来自 DeepSeek-V4.1 技术报告的 CSA2 章节。</p>
+<hr>
+<h2 id="section-4">四、最重要的改进：跨层 KV
+Cache 共享</h2>
+<p>我认为这是 CSA2 最值得关注的设计。</p>
+<p>传统 Transformer 中，各层通常需要维护自己的 KV Cache。</p>
+<p>例如，一个 40 层模型：</p>
+<figure>
+<img src="diagrams/csa2-sharing.svg" alt="独立全局 KV 与跨层共享示意" />
+<figcaption aria-hidden="true">独立全局 KV 与跨层共享示意</figcaption>
+</figure>
+<p>即使各层 KV 的结构相似，它们也不能直接当成同一份数据使用。</p>
+<p>CSA2 则重新设计了缓存的管理方式。</p>
+<p>它允许多个层共享同一份主 KV Cache。</p>
+<p>而且，除了共享 KV，还可以共享索引器 K 和 Top-K 索引。</p>
+<p>为此，CSA2 将每一层划分成三种模式。</p>
+<h3 id="full-模式">1. Full 模式</h3>
+<p>Full 是完整计算模式。</p>
+<p>当前层需要：</p>
+<ol type="1">
+<li>自己生成主 KV。</li>
+<li>从主 KV 投影得到索引器 K。</li>
+<li>生成自己的索引器 Q。</li>
+<li>运行 Indexer。</li>
+<li>产生新的 Top-K 索引。</li>
+<li>执行 Attention。</li>
+</ol>
+<p>可以理解为：</p>
+<figure>
+<img src="diagrams/csa2-full.svg" alt="Full 模式完整计算路径" />
+<figcaption aria-hidden="true">Full 模式完整计算路径</figcaption>
+</figure>
+<p>它负责建立一份新的共享 KV Cache，同时产生一份新的稀疏选择结果。</p>
+<h3 id="reindex-模式">2. Reindex 模式</h3>
+<p>Reindex 是重新索引模式。</p>
+<p>当前层不再生成新的全局主 KV，而是：</p>
+<ul>
+<li>复用前面 Full 层的主 KV。</li>
+<li>复用对应的 Indexer K。</li>
+<li>使用自己计算的 Indexer Q。</li>
+<li>重新运行 Indexer。</li>
+<li>产生自己的 Top-K。</li>
+</ul>
+<p>结构如下：</p>
+<figure>
+<img src="diagrams/csa2-reindex.svg"
+alt="Reindex 模式共享 KV 和重新索引" />
+<figcaption aria-hidden="true">Reindex 模式共享 KV
+和重新索引</figcaption>
+</figure>
+<p>这里有一个非常重要的设计思想：</p>
+<p><strong>共享 KV，不代表必须共享 Top-K。</strong></p>
+<p>不同 Transformer 层可能需要关注不同的历史信息。</p>
+<p>如果所有层都强制使用同一组 Top-K，就可能影响模型的表达能力。</p>
+<p>Reindex 允许当前层使用共享的 KV，但重新选择自己需要的历史条目。</p>
+<h3 id="reuse-模式">3. Reuse 模式</h3>
+<p>Reuse 是直接复用模式。</p>
+<p>它比 Reindex 更进一步。</p>
+<p>当前层直接复用：</p>
+<ul>
+<li>最近 Full 层提供的主 KV。</li>
+<li>最近 Full 或 Reindex 层产生的 Top-K。</li>
+</ul>
+<p>它不再执行 Indexer，也不需要重新计算索引器 Q。</p>
+<p>结构：</p>
+<figure>
+<img src="diagrams/csa2-reuse.svg" alt="Reuse 模式直接复用历史选择" />
+<figcaption aria-hidden="true">Reuse 模式直接复用历史选择</figcaption>
+</figure>
+<p>不过注意：</p>
+<p>Reuse 层仍然需要计算自己的主 Query 和 SWA KV。</p>
+<p>它只是跳过了主 KV 生成和索引选择相关的工作，并不是整个 Attention
+都不计算。</p>
+<h3 id="三种模式对比">4. 三种模式对比</h3>
+<figure>
+<img src="diagrams/csa2-modes.svg"
+alt="Full / Reindex / Reuse 关系图" />
+<figcaption aria-hidden="true">Full / Reindex / Reuse
+关系图</figcaption>
+</figure>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>特征</th>
+<th>Full</th>
+<th>Reindex</th>
+<th>Reuse</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>生成主 KV</td>
+<td>是</td>
+<td>否</td>
+<td>否</td>
+</tr>
+<tr class="even">
+<td>生成 Indexer K</td>
+<td>是</td>
+<td>否</td>
+<td>否</td>
+</tr>
+<tr class="odd">
+<td>生成 Indexer Q</td>
+<td>是</td>
+<td>是</td>
+<td>否</td>
+</tr>
+<tr class="even">
+<td>执行 Indexer</td>
+<td>是</td>
+<td>是</td>
+<td>否</td>
+</tr>
+<tr class="odd">
+<td>产生新的 Top-K</td>
+<td>是</td>
+<td>是</td>
+<td>否</td>
+</tr>
+<tr class="even">
+<td>使用自己的主 Query</td>
+<td>是</td>
+<td>是</td>
+<td>是</td>
+</tr>
+<tr class="odd">
+<td>计算自己的 SWA KV</td>
+<td>是</td>
+<td>是</td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>执行 Attention</td>
+<td>是</td>
+<td>是</td>
+<td>是</td>
+</tr>
+</tbody>
+</table></div>
+<p>三种模式的主要区别，就是如何获取主 KV、Indexer K 和 Top-K。</p>
+<p>通过这种设计，CSA2 将三个维度的成本分别进行了优化：</p>
+<ul>
+<li>Full / Reindex / Reuse 决定 KV Cache 的共享方式。</li>
+<li>Reindex / Reuse 决定索引计算的共享方式。</li>
+<li>序列压缩决定每个 KV Cache 需要保存多少条目。</li>
+</ul>
+<p>这三种机制又可以相互组合，而不是必须绑定在一起。</p>
+<hr>
+<h2 id="section-5">五、分层稀疏索引器（Hierarchical
+Sparse Indexer）</h2>
+<p>前面的跨层索引复用已经减少了很多 Indexer 计算。</p>
+<p>但还存在一个问题：</p>
+<p>即使只在少数 Full 和 Reindex 层计算索引，Indexer 仍然需要对大量历史
+KV 条目进行打分。</p>
+<p>对于 百万 token 上下文，这仍然可能非常昂贵。</p>
+<p>因此 CSA2 进一步提出了分层稀疏索引器。原报告具体限定：仅用于 CED
+decoder 的 decode 路径，首个 Full 层仍执行全域索引。</p>
+<h3 id="核心思想">1. 核心思想</h3>
+<p>在 CED 的 decoder 解码阶段，第一个 Full 层负责扫描全部可见的历史主
+KV，并建立候选池。后续的层使用该候选池；这并非整个 prefill
+的全局通用优化。</p>
+<p>后续 Reindex 层不再搜索全部历史，而是只在这个候选池中进行搜索。</p>
+<figure>
+<img src="diagrams/csa2-hier.svg" alt="分层索引与共享候选池" />
+<figcaption aria-hidden="true">分层索引与共享候选池</figcaption>
+</figure>
+<p>这样，后续索引器就不需要每次都搜索整个上下文。</p>
+<h3 id="候选池是怎么生成的">2. 候选池是怎么生成的？</h3>
+<p>DeepSeek 技术报告提供了一个具体例子。</p>
+<p>假设：</p>
+<ul>
+<li>每个块包含 8 个 KV 条目。</li>
+<li>每个块的得分取其中所有条目的最大得分。</li>
+<li>选择得分最高的 2048 个块。</li>
+</ul>
+<p>那么候选池大小就是：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2048</mn><mo>×</mo><mn>8</mn><mo>=</mo><mn>16384</mn></mrow><annotation encoding="application/x-tex">
+2048\times8=16384
+</annotation></semantics></math></p>
+<p>也就是说：</p>
+<p>第一个 Full 层扫描完整可见历史，选择最多 16,384 个候选 KV
+位置；历史较短时实际候选会更少。</p>
+<p>后续 Reindex 层只需要在这 16384 个位置中重新计算得分。</p>
+<p>最终，每层仍然可以根据自己的 Query 选择 Top-512。</p>
+<p>这里需要注意：</p>
+<p><strong>候选池不是最终的 Top-K。</strong></p>
+<p>它只是一个中间筛选结果。</p>
+<p>候选池有 16384 个位置，而最终 Attention 只使用其中 512 个。</p>
+<p>这非常重要，因为如果直接将第一个 Full 层产生的 Top-512
+强制共享给所有后续层，就可能损失不同层独立选择历史信息的能力。</p>
+<p>CSA2 使用较大的候选池保留了这种灵活性。</p>
+<h3 id="为什么它能降低计算复杂度">3. 为什么它能降低计算复杂度？</h3>
+<p>假设上下文中有
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+个压缩 KV 条目。</p>
+<p>普通 Indexer：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>N</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+O(N)
+</annotation></semantics></math></p>
+<p>每个 Query 都需要扫描整个历史。</p>
+<p>采用分层索引后：</p>
+<p>第一个 Full 层仍然需要：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>N</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+O(N)
+</annotation></semantics></math></p>
+<p>但是后续 Reindex 层只需要：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>C</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">
+O(C)
+</annotation></semantics></math></p>
+<p>其中
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>C</mi><annotation encoding="application/x-tex">C</annotation></semantics></math>
+是候选池大小。</p>
+<p>例如：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>C</mi><mo>=</mo><mn>16384</mn></mrow><annotation encoding="application/x-tex">
+C=16384
+</annotation></semantics></math></p>
+<p>只要候选池大小固定，后续 Reindex
+层的索引计算量就不再随着上下文长度持续增长。</p>
+<p>需要注意，第一个 Full
+层仍然需要扫描全部历史，并没有消除所有与上下文长度相关的索引开销。</p>
+<p>此外，DeepSeek
+还在后训练阶段引入了与推理一致的候选池限制，使模型能够适应这种分层索引方式。</p>
+<hr>
+<h2 id="section-6">六、CSA2 在
+DeepSeek-V4.1-Flash 中的具体配置</h2>
+<p>上面介绍的是 CSA2 的通用设计。</p>
+<p>再来看实际模型中的一些参数。</p>
+<p>根据 NVIDIA TensorRT-LLM 的 CSA2 实现文档以及 DeepSeek
+技术报告，可以整理出以下信息：</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>参数</th>
+<th>DeepSeek-V4.1-Flash 配置</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>局部注意力</td>
+<td>SWA</td>
+</tr>
+<tr class="even">
+<td>SWA Window</td>
+<td>128 Token</td>
+</tr>
+<tr class="odd">
+<td>Attention Top-K</td>
+<td>512</td>
+</tr>
+<tr class="even">
+<td>压缩比例</td>
+<td>0、1、2</td>
+</tr>
+<tr class="odd">
+<td>主 KV</td>
+<td>4-bit 存储</td>
+</tr>
+<tr class="even">
+<td>SWA KV</td>
+<td>FP8</td>
+</tr>
+<tr class="odd">
+<td>Query 维度</td>
+<td>512</td>
+</tr>
+<tr class="even">
+<td>Value 维度</td>
+<td>512</td>
+</tr>
+<tr class="odd">
+<td>非 RoPE 维度</td>
+<td>448</td>
+</tr>
+<tr class="even">
+<td>RoPE 维度</td>
+<td>64</td>
+</tr>
+<tr class="odd">
+<td>KV 表示</td>
+<td>单 KV Head 的共享表示</td>
+</tr>
+</tbody>
+</table></div>
+<p>其中，压缩比例有三个值得注意的取值：</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>压缩比例</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>0</td>
+<td>只有 SWA，不维护全局主 KV</td>
+</tr>
+<tr class="even">
+<td>1</td>
+<td>不压缩，直接保存全局 KV</td>
+</tr>
+<tr class="odd">
+<td>2</td>
+<td>每两个原始 Token 压缩成一个主 KV 条目</td>
+</tr>
+</tbody>
+</table></div>
+<p>这些配置是具体模型的配置，不意味着所有采用 CSA2
+的模型都必须使用相同参数。</p>
+<h3 id="实际模型中的跨层共享程度">1. 实际模型中的跨层共享程度</h3>
+<p>根据华盛顿大学 ServingStudio 对 DeepSeek-V4.1-Flash 的架构拆解：</p>
+<p>发布配置中只有少数层负责写入压缩 KV Cache，其他层读取最近的 KV Cache
+生产层的数据。</p>
+<p>其中：</p>
+<ul>
+<li>只有 4 个层负责写入压缩 KV Cache。</li>
+<li>共有 8 个层运行 Indexer。</li>
+<li>其他层复用最近的 KV 来源和索引结果。</li>
+<li>后半部分的 Reindex 层可以重新选择历史信息。</li>
+</ul>
+<p>这说明 CSA2 并不是简单地让每一层都拥有一个独立的 KV Cache，而是将 KV
+Cache 的生产和消费分开。</p>
+<p>当然，上述数字属于特定模型配置，并不是 CSA2 算法固定要求。</p>
+<h3 id="为什么还要使用-fp4">2. 为什么还要使用 FP4？</h3>
+<p>CSA2 已经通过压缩和跨层共享减少了 KV Cache 数量。</p>
+<p>DeepSeek-V4.1-Flash 又进一步采用 4-bit KV Cache。</p>
+<p>也就是：</p>
+<p>原本一个 KV 数值可能占用：</p>
+<ul>
+<li>FP16：2 Bytes</li>
+<li>FP8：1 Byte</li>
+<li>FP4：约 0.5 Byte</li>
+</ul>
+<p>FP4 相对于 FP8，可以进一步减少约一半的数据存储量。</p>
+<p>不过，FP4 并不是 CSA2 本身的必要条件，而是 DeepSeek-V4.1-Flash 在
+CSA2 基础上的另一项优化。</p>
+<p>具体实现中：</p>
+<ul>
+<li>主 KV 使用 FP4 格式（实际存储还包括 scale 等信息）。</li>
+<li>SWA KV 使用 FP8。</li>
+<li>主 KV 在执行 Attention 前会进行反量化。</li>
+</ul>
+<p>DeepSeek 技术报告还介绍了其量化感知训练（QAT）方法，用于降低 FP4 KV
+Cache 带来的精度损失。</p>
+<hr>
+<h2 id="section-7">七、CSA2
+到底能够节省多少显存和计算？</h2>
+<p>这是最值得关注的实际效果。</p>
+<h3 id="kv-cache-显存">1. KV Cache 显存</h3>
+<p>假设传统架构需要为 40 个层分别维护完整的历史 KV。</p>
+<p>那么缓存规模大致是：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>M</mi><mi>e</mi><mi>m</mi><mi>o</mi><mi>r</mi><msub><mi>y</mi><mrow><mi>t</mi><mi>r</mi><mi>a</mi><mi>d</mi><mi>i</mi><mi>t</mi><mi>i</mi><mi>o</mi><mi>n</mi><mi>a</mi><mi>l</mi></mrow></msub><mo>∝</mo><mn>40</mn><mi>N</mi></mrow><annotation encoding="application/x-tex">
+Memory_{traditional}\propto40N
+</annotation></semantics></math></p>
+<p>现在假设 CSA2 只有 4 个层真正写入全局 KV Cache，其余层复用。</p>
+<p>在假设每层缓存条目和精度一样、只看等大小的全局缓存时，存储规模就从：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>40</mn><mi>N</mi></mrow><annotation encoding="application/x-tex">
+40N
+</annotation></semantics></math></p>
+<p>变成接近：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>4</mn><mi>N</mi></mrow><annotation encoding="application/x-tex">
+4N
+</annotation></semantics></math></p>
+<p>仅从共享角度来看，理论上可以减少大量重复缓存。</p>
+<p>当然，实际显存还需要考虑压缩比例、数据精度、Indexer Cache、SWA Cache
+和其他运行时状态。</p>
+<p>因此，这个例子只是帮助理解跨层共享的收益，不能直接当作实际显存缩小比例。</p>
+<h3 id="attention-计算量">2. Attention 计算量</h3>
+<p>传统 Attention：</p>
+<p>每个新 Token 需要读取全部
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+个历史 KV。</p>
+<p>CSA2：</p>
+<p>每个新 Token 的主 Attention 只需要读取：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi><mo>+</mo><mi>W</mi></mrow><annotation encoding="application/x-tex">
+K+W
+</annotation></semantics></math></p>
+<p>其中：</p>
+<ul>
+<li><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>K</mi><annotation encoding="application/x-tex">K</annotation></semantics></math>：Top-K
+数量。</li>
+<li><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>W</mi><annotation encoding="application/x-tex">W</annotation></semantics></math>：SWA
+窗口大小。</li>
+</ul>
+<p>对于 DeepSeek-V4.1-Flash：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi><mo>=</mo><mn>512</mn><mo>,</mo><mspace width="1.0em"></mspace><mi>W</mi><mo>=</mo><mn>128</mn></mrow><annotation encoding="application/x-tex">
+K=512,\quad W=128
+</annotation></semantics></math></p>
+<p>因此：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>512</mn><mo>+</mo><mn>128</mn><mo>=</mo><mn>640</mn></mrow><annotation encoding="application/x-tex">
+512+128=640
+</annotation></semantics></math></p>
+<p>也就是说，在历史足够长且所在层启用全局稀疏注意力时，主 Attention
+最多约 640 个条目（512 个压缩历史条目 + 128
+个窗口条目）。窗口与压缩历史覆盖可能重叠，不能把条目数直接等同于原始
+token 数。</p>
+<p>对比：</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>上下文长度</th>
+<th style="text-align: right;">传统 Attention</th>
+<th style="text-align: right;">CSA2 主 Attention</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>8K</td>
+<td style="text-align: right;">8192</td>
+<td style="text-align: right;">640</td>
+</tr>
+<tr class="even">
+<td>32K</td>
+<td style="text-align: right;">32768</td>
+<td style="text-align: right;">640</td>
+</tr>
+<tr class="odd">
+<td>128K</td>
+<td style="text-align: right;">131072</td>
+<td style="text-align: right;">640</td>
+</tr>
+<tr class="even">
+<td>512K</td>
+<td style="text-align: right;">524288</td>
+<td style="text-align: right;">640</td>
+</tr>
+<tr class="odd">
+<td>1M</td>
+<td style="text-align: right;">1048576</td>
+<td style="text-align: right;">640</td>
+</tr>
+</tbody>
+</table></div>
+<p>这里需要特别强调：</p>
+<p><strong>640 只是最终主 Attention 读取的 KV 条目数，不包含 Indexer
+的搜索计算。</strong></p>
+<p>尤其在 Prefill 阶段，Indexer 仍然需要为大量 Query
+进行历史相关性评分。分层稀疏索引器降低了后续索引层的开销，但第一个 Full
+层仍需要全范围搜索。</p>
+<p>所以不能简单地认为 CSA2 在 Prefill 阶段的全部计算量都是常数。</p>
+<p>对于 Decode，情况则更加有利：</p>
+<p>主 Attention 每生成一个 Token，读取的 KV
+数量基本不再随历史上下文长度增长。</p>
+<p>但索引阶段仍可能存在与上下文长度相关的工作。</p>
+<h3 id="deepseek-v4.1-flash-的实际-kv-cache-数据">3. DeepSeek-V4.1-Flash
+的实际 KV Cache 数据</h3>
+<p>DeepSeek 官方技术报告给出了一个非常重要的数据：</p>
+<p><strong>DeepSeek-V4.1-Flash 的全局 KV Cache 占用为每个原始 Token 890
+Bytes。</strong></p>
+<p>这是结合以下技术实现的：</p>
+<ul>
+<li>CSA2 压缩。</li>
+<li>跨层 KV Cache 共享。</li>
+<li>Indexer K 的跨层共享。</li>
+<li>FP4 主 KV 数值存储。</li>
+</ul>
+<p>Top-K 复用主要减少索引计算；不要把其直接等同于持久缓存的压缩比。</p>
+<p>相比 DeepSeek-V4-Flash，全局 KV Cache 占用降低到了约 1/4。</p>
+<p>此外，通过 SWA Bounded Replay，持久化 KV Cache 占用进一步降低到了
+DeepSeek-V4-Flash 的约 1/8。</p>
+<p>注意，这里的 890 Bytes
+是整个模型架构和缓存精度优化共同带来的结果，而不是 CSA2
+单独贡献的结果。</p>
+<hr>
+<h2 id="section-8">八、CSA2
+与其他注意力机制的区别</h2>
+<p>为了更好地理解 CSA2，可以把它和几种常见机制进行比较。</p>
+<div class="article-table"><table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>注意力机制</th>
+<th>历史 KV 压缩</th>
+<th>稀疏选择</th>
+<th>跨层 KV 共享</th>
+<th>跨层索引复用</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Full Attention</td>
+<td>否</td>
+<td>否</td>
+<td>通常否</td>
+<td>否</td>
+</tr>
+<tr class="even">
+<td>SWA</td>
+<td>否</td>
+<td>只保留局部窗口</td>
+<td>通常否</td>
+<td>不需要</td>
+</tr>
+<tr class="odd">
+<td>DSA</td>
+<td>否</td>
+<td>是</td>
+<td>非 CSA2 式共享</td>
+<td>可有其他优化</td>
+</tr>
+<tr class="even">
+<td>CSA</td>
+<td>是</td>
+<td>是</td>
+<td>非 CSA2 式共享</td>
+<td>非 CSA2 式复用</td>
+</tr>
+<tr class="odd">
+<td>HCA</td>
+<td>是，大幅压缩</td>
+<td>否，读取全部压缩条目</td>
+<td>依具体架构</td>
+<td>不需要索引器</td>
+</tr>
+<tr class="even">
+<td>CSA2</td>
+<td>是</td>
+<td>是</td>
+<td>是</td>
+<td>是</td>
+</tr>
+</tbody>
+</table></div>
+<p>这里尤其值得区分 DSA、CSA、HCA 和 CSA2。</p>
+<h3 id="dsa">1. DSA</h3>
+<p>DeepSeek Sparse Attention。</p>
+<p>它通过 Indexer 选择重要历史 Token，减少 Attention 计算量。</p>
+<p>但是，它并没有像 CSA2 一样对历史 KV 进行序列维度压缩。</p>
+<p>因此，DSA 的稀疏计算不等于同等程度的 KV Cache 存储压缩。</p>
+<h3 id="csa">2. CSA</h3>
+<p>Compressed Sparse Attention。</p>
+<p>它结合：</p>
+<ul>
+<li>KV 压缩。</li>
+<li>Indexer。</li>
+<li>Top-K 稀疏选择。</li>
+<li>SWA。</li>
+</ul>
+<p>但是没有 CSA2 这种完整的跨层 KV、索引器 K 和 Top-K 共享机制。</p>
+<h3 id="hca">3. HCA</h3>
+<p>Heavily Compressed Attention。</p>
+<p>它采用非常高的压缩比例。</p>
+<p>例如 DeepSeek-V4 Pro 使用 128 倍压缩。</p>
+<p>由于压缩后的条目数量已经比较少，因此可以直接对全部压缩条目执行
+Attention，不需要额外的 Indexer 和 Top-K 选择。</p>
+<h3 id="csa2">4. CSA2</h3>
+<p>可以理解为：</p>
+<p><strong>在 CSA 的基础上，进一步优化 KV
+压缩方式，并通过跨层共享大幅减少缓存和索引开销。</strong></p>
+<p>DeepSeek-V4.1-Flash 使用 CSA2，而 DeepSeek-V4 Pro 则采用 CSA 和 HCA
+混合架构。</p>
+<hr>
+<h2 id="section-9">九、CSA2 有什么局限性？</h2>
+<p>CSA2 虽然可以大幅降低长上下文的资源消耗，但并不是没有代价。</p>
+<h3 id="kv-压缩会损失部分信息">1. KV 压缩会损失部分信息</h3>
+<p>多个 Token 被压缩成一个 KV 条目后，不可能保证原始信息完整保留。</p>
+<p>因此需要模型通过训练学习如何保留重要信息。</p>
+<h3 id="top-k-可能遗漏重要历史">2. Top-K 可能遗漏重要历史</h3>
+<p>Indexer 只是预测哪些历史条目值得关注。</p>
+<p>如果某些实际上很重要的 KV 没有被选中，那么当前层就无法直接通过主
+Attention 读取它们。</p>
+<h3 id="层间复用可能影响不同层的独立选择">3.
+层间复用可能影响不同层的独立选择</h3>
+<p>不同层的注意力需求可能不同。</p>
+<p>如果过多使用 Reuse，可能限制不同层对历史信息的差异化选择。</p>
+<p>CSA2 通过 Reindex 模式缓解了这一问题。</p>
+<h3 id="不是可以直接套用到任意模型的优化开关">4.
+不是可以直接套用到任意模型的优化开关</h3>
+<p>这是实际部署时非常重要的一点。</p>
+<p>CSA2 需要模型在训练阶段就采用相应的压缩器、索引器和跨层共享设计。</p>
+<p>它不是给任意一个 GQA、MLA 模型增加：</p>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">attention</span><span class="kw">:</span><span class="at"> csa2</span></span></code></pre></div>
+<p>就能自动获得同样的效果。</p>
+<p>NVIDIA 的 TensorRT-LLM 文档也明确指出，CSA2 是 DeepSeek-V4.1
+的模型原生注意力架构，而不是面向任意 MLA 模型的通用开关。</p>
+<hr>
+<h2 id="section-10">十、总结：CSA2
+最核心的创新是什么？</h2>
+<p>我认为可以从三个层次理解 CSA2。</p>
+<p><strong>第一层：压缩历史 KV。</strong></p>
+<p>不再为每个历史 Token 保存完整的独立 KV 条目，而是通过压缩器降低全局
+KV 数量。</p>
+<p><strong>第二层：跨层共享缓存和索引。</strong></p>
+<p>不再让每个 Transformer 层重复生成全局 KV。</p>
+<p>通过 Full、Reindex、Reuse 三种模式，让不同层共享主 KV、Indexer K 和
+Top-K 结果。</p>
+<p><strong>第三层：分层稀疏索引。</strong></p>
+<p>不再让每个需要重新索引的层都搜索整个历史上下文。</p>
+<p>第一个 Full 层建立候选池，后续 Reindex 层只在候选池内搜索。</p>
+<p>可以将 CSA2 的整体设计归纳为：</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>优化维度</th>
+<th>解决的问题</th>
+<th>主要方法</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>序列维度</td>
+<td>KV 条目太多</td>
+<td>KV 压缩</td>
+</tr>
+<tr class="even">
+<td>层维度</td>
+<td>多层重复存储 KV</td>
+<td>跨层 KV 共享</td>
+</tr>
+<tr class="odd">
+<td>索引维度</td>
+<td>多层重复计算 Top-K</td>
+<td>Reindex / Reuse</td>
+</tr>
+<tr class="even">
+<td>搜索维度</td>
+<td>超长历史搜索开销大</td>
+<td>分层稀疏索引器</td>
+</tr>
+<tr class="odd">
+<td>存储精度</td>
+<td>单条 KV 占用太大</td>
+<td>FP4 KV Cache</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>最关键的一点：CSA2 并不只是 Sparse Attention，而是把 KV
+压缩、跨层缓存共享和稀疏索引复用结合起来的一套完整架构。</strong></p>
+<p>这也是为什么 DeepSeek-V4.1-Flash 能够在支持百万 token
+上下文的同时，将全局 KV Cache 压缩到每 token 890 Bytes。若按 1,000,000
+token 计算，约为 0.89 GB / 0.829 GiB（全模型全局 KV，不代表整台 GPU
+的总显存）。</p>
+<hr>
+<h2 id="section-11">参考资料</h2>
+<ul>
+<li><a
+href="https://arxiv.org/html/2609.19969v1#S2.SS3">DeepSeek-V4.1-Flash
+官方报告，第 2.3 节</a></li>
+<li><a
+href="https://github.com/NVIDIA/TensorRT-LLM/blob/main/tensorrt_llm/_torch/attention/backends/sparse/csa2/README.md">TensorRT-LLM：CSA2
+sparse attention 实现</a></li>
+<li><a
+href="https://nvidia.github.io/TensorRT-LLM/latest/features/sparse-attention.html">TensorRT-LLM
+官方 sparse attention 文档</a></li>
+<li><a
+href="https://servingstudio.cs.washington.edu/blog/attention-variants/">ServingStudio：现代注意力变体的系统分析</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="csa.html"><small>上一篇</small>CSA / HCA · 压缩稀疏 / 高压缩注意力</a><a href="ced.html"><small>下一篇</small>CED · 因果编码器-解码器</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

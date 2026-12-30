@@ -1,0 +1,79 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Speculative Decoding · 投机解码 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、为什么一个 token
+一个 token 地生成很慢？</a><a href="#section-2">二、以 Greedy 解码为例</a><a href="#section-3">三、随机采样时怎么保证目标分布？</a><a href="#section-4">四、速度提升如何计算？</a><a href="#section-5">五、Draft 与 MTP、EAGLE 的区别</a><a href="#section-6">六、什么时候收益有限？</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="quant.html">Quantization</a><a class="currentlink" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 推理系统 / Speculative Decoding</p><header class="article-hero"><div class="eyebrow">推理系统 · 图文详解</div><h1>Speculative Decoding：投机解码</h1><p class="alias">Speculative Decoding</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、为什么一个 token
+一个 token 地生成很慢？</a><a href="#section-2">二、以 Greedy 解码为例</a><a href="#section-3">三、随机采样时怎么保证目标分布？</a><a href="#section-4">四、速度提升如何计算？</a><a href="#section-5">五、Draft 与 MTP、EAGLE 的区别</a><a href="#section-6">六、什么时候收益有限？</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、为什么一个 token
+一个 token 地生成很慢？</h2>
+<p>自回归生成需要先获得当前位置 token，才能计算下一个位置。标准 decode
+连续生成 5 个 token 通常要对大模型进行 5
+次串行迭代。每一次都有读取权重、KV、kernel launch 等成本，而小 batch 时
+GPU 计算单元可能利用率不高。</p>
+<p>Speculative Decoding（投机解码）让一个较便宜的 draft
+模型或预测头先产生候选，再用 target 大模型并行验证多个候选位置。</p>
+<figure>
+<img src="diagrams/spec.svg"
+alt="草稿 propose、目标模型验证、接受或回退" />
+<figcaption aria-hidden="true">草稿
+propose、目标模型验证、接受或回退</figcaption>
+</figure>
+<h2 id="section-2">二、以 Greedy 解码为例</h2>
+<p>假设当前上下文要求下一个词序列为“今天 天气 很 好”，draft 先提议 4 个
+token：</p>
+<pre class="text"><code>draft:     今天  天气  真  好
+target:    今天  天气  很  ...</code></pre>
+<p>目标模型可以在一次 causal forward 中检查这些候选的下一 token
+分布。如果前两个匹配、第三个不匹配，则接受前两个，并在第三个位置采用目标输出“很”；之后以
+draft 错误历史为条件的候选不能直接使用，丢弃再开始下一轮。</p>
+<p>最终 greedy 路径与目标模型原本逐步执行一致（忽略浮点/实现差异）。</p>
+<h2 id="section-3">三、随机采样时怎么保证目标分布？</h2>
+<p>不能简单地“两个模型采样的 token 一样就接受”，否则分布可能改变。标准
+speculative sampling 通过概率校正处理。设建议 token 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation></semantics></math>，draft
+概率
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">q(x)</annotation></semantics></math>，target
+概率
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">p(x)</annotation></semantics></math>：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>a</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mo>min</mo><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mi>p</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">a(x)=\min(1,p(x)/q(x))</annotation></semantics></math></p>
+<p>按
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>a</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">a(x)</annotation></semantics></math>
+的概率接受候选；如果拒绝，从校正后的剩余分布采样：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mrow><mi>r</mi><mi>e</mi><mi>s</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>∝</mo><mo>max</mo><mrow><mo stretchy="true" form="prefix">(</mo><mn>0</mn><mo>,</mo><mi>p</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>−</mo><mi>q</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">p_{res}(x)\propto\max(0,p(x)-q(x))</annotation></semantics></math></p>
+<p>完整算法对 accepted prefix 逐位置处理。如果所有草稿 token
+接受，可以额外从目标模型预测分布取一个
+token。正确的校正机制可保持目标采样分布，并非所有近似多 token
+解码方案都做严格校正。</p>
+<h2 id="section-4">四、速度提升如何计算？</h2>
+<p>设每轮平均提交
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>a</mi><annotation encoding="application/x-tex">a</annotation></semantics></math>
+个真实输出 token（包括校正或额外 token），草稿和验证总耗时
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>T</mi><mrow><mi>d</mi><mi>r</mi><mi>a</mi><mi>f</mi><mi>t</mi></mrow></msub><mo>+</mo><msub><mi>T</mi><mrow><mi>v</mi><mi>e</mi><mi>r</mi><mi>i</mi><mi>f</mi><mi>y</mi></mrow></msub><mo>+</mo><msub><mi>T</mi><mrow><mi>m</mi><mi>i</mi><mi>s</mi><mi>c</mi></mrow></msub></mrow><annotation encoding="application/x-tex">T_{draft}+T_{verify}+T_{misc}</annotation></semantics></math>：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">T</mi><mi mathvariant="normal">P</mi><mi mathvariant="normal">S</mi></mrow><mo>≈</mo><mfrac><mi>a</mi><mrow><msub><mi>T</mi><mrow><mi>d</mi><mi>r</mi><mi>a</mi><mi>f</mi><mi>t</mi></mrow></msub><mo>+</mo><msub><mi>T</mi><mrow><mi>v</mi><mi>e</mi><mi>r</mi><mi>i</mi><mi>f</mi><mi>y</mi></mrow></msub><mo>+</mo><msub><mi>T</mi><mrow><mi>m</mi><mi>i</mi><mi>s</mi><mi>c</mi></mrow></msub></mrow></mfrac></mrow><annotation encoding="application/x-tex">\mathrm{TPS}\approx\frac{a}{T_{draft}+T_{verify}+T_{misc}}</annotation></semantics></math></p>
+<p>假设普通解码每 token 20ms。如果一轮草稿 5ms、验证 25ms、其它
+2ms，平均提交 3 个 token，则平均约 10.7ms/token，对应约
+1.875×；如果只平均提交 1 token，则
+32ms，反而更慢。这是说明性例子，不是一个实际模型的基准。</p>
+<h2 id="section-5">五、Draft 与 MTP、EAGLE 的区别</h2>
+<ul>
+<li>独立小模型：可用于现成大模型，无须修改目标权重，但要额外加载和执行
+draft，tokenizer 和生成接口需兼容。</li>
+<li>MTP（Multi-Token
+Prediction）：训练阶段预测未来多个位置，可以用额外预测模块生成草稿。DeepSeek-V3
+给出一个 MTP 架构，主模型仍可标准解码。</li>
+<li>EAGLE
+等：用目标模型特征预测后续表示/草稿，目标模型进行验证，具体候选树和校正方式因实现而异。</li>
+</ul>
+<p>这些方法都试图减少大模型串行步骤，但不是同义词。</p>
+<h2 id="section-6">六、什么时候收益有限？</h2>
+<p>接受率取决于模型、语言、任务、采样策略，难预测的输出会降低收益。目标验证
+batch 可能与其它请求争用算力，高并发时 baseline
+已高效，投机不一定提升系统总吞吐。还要处理 accepted token 的 KV commit
+与 rejected token 回滚。</p>
+<p><strong>记忆点：</strong> 小成本预测 + 大模型验证；不要把 draft
+的候选直接当作目标模型最终输出。</p>
+<h2 id="section-7">原始资料</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2211.17192">Fast Inference from
+Transformers via Speculative Decoding</a></li>
+<li><a href="https://arxiv.org/abs/2412.19437">DeepSeek-V3
+技术报告（MTP）</a></li>
+<li><a href="https://arxiv.org/abs/2401.15077">EAGLE</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="quant.html"><small>上一篇</small>Quantization · 量化</a><a href="pd.html"><small>下一篇</small>P/D Disaggregation · 预填充 / 解码分离</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

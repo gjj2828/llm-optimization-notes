@@ -1,0 +1,102 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MLA · 多头潜在注意力 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、为什么有了 GQA 还需要
+MLA？</a><a href="#section-2">二、低秩联合压缩与重构</a><a href="#section-3">三、矩阵吸收为何可以更快？</a><a href="#section-4">四、RoPE 为什么要解耦？</a><a href="#section-5">五、数量级示例</a><a href="#section-6">六、MLA 与 DSA、CSA2 的关系</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="currentlink" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 注意力 / MLA</p><header class="article-hero"><div class="eyebrow">注意力 · 图文详解</div><h1>MLA：多头潜在注意力</h1><p class="alias">Multi-Head Latent Attention</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、为什么有了 GQA 还需要
+MLA？</a><a href="#section-2">二、低秩联合压缩与重构</a><a href="#section-3">三、矩阵吸收为何可以更快？</a><a href="#section-4">四、RoPE 为什么要解耦？</a><a href="#section-5">五、数量级示例</a><a href="#section-6">六、MLA 与 DSA、CSA2 的关系</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、为什么有了 GQA 还需要
+MLA？</h2>
+<p>解码时历史 K/V 缓存随 token 数线性增长。GQA 按组共享显式 K/V
+head，MQA 甚至只有一组。DeepSeek-V2 的 MLA（Multi-Head Latent
+Attention，多头潜在注意力）采用另一个思路：把多头 K/V
+投影共同压缩成低维向量，再通过学习得到的映射支持不同头的表示。</p>
+<p>它主要解决的是 <strong>每个历史 token
+保存多少数据</strong>，不直接限制 query 能看到多少历史位置。</p>
+<figure>
+<img src="diagrams/mla.svg" alt="MLA 的潜向量与解耦位置分量" />
+<figcaption aria-hidden="true">MLA 的潜向量与解耦位置分量</figcaption>
+</figure>
+<h2 id="section-2">二、低秩联合压缩与重构</h2>
+<p>令当前层 token 隐状态为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mi>D</mi></msup></mrow><annotation encoding="application/x-tex">h_t\in\mathbb R^D</annotation></semantics></math>，用下投影得到潜向量：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>c</mi><mi>t</mi><mrow><mi>K</mi><mi>V</mi></mrow></msubsup><mo>=</mo><msup><mi>W</mi><mrow><mi>D</mi><mi>K</mi><mi>V</mi></mrow></msup><msub><mi>h</mi><mi>t</mi></msub><mo>,</mo><mspace width="2.0em"></mspace><msubsup><mi>c</mi><mi>t</mi><mrow><mi>K</mi><mi>V</mi></mrow></msubsup><mo>∈</mo><msup><mi>ℝ</mi><msub><mi>d</mi><mi>c</mi></msub></msup></mrow><annotation encoding="application/x-tex">c_t^{KV}=W^{DKV}h_t,\qquad c_t^{KV}\in\mathbb R^{d_c}</annotation></semantics></math></p>
+<p>对第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math>
+个 attention head，通过低秩上投影得到内容 key 和 value：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>k</mi><mrow><mi>t</mi><mo>,</mo><mi>i</mi></mrow><mi>C</mi></msubsup><mo>=</mo><msubsup><mi>W</mi><mi>i</mi><mrow><mi>U</mi><mi>K</mi></mrow></msubsup><msubsup><mi>c</mi><mi>t</mi><mrow><mi>K</mi><mi>V</mi></mrow></msubsup><mo>,</mo><mspace width="2.0em"></mspace><msubsup><mi>v</mi><mrow><mi>t</mi><mo>,</mo><mi>i</mi></mrow><mi>C</mi></msubsup><mo>=</mo><msubsup><mi>W</mi><mi>i</mi><mrow><mi>U</mi><mi>V</mi></mrow></msubsup><msubsup><mi>c</mi><mi>t</mi><mrow><mi>K</mi><mi>V</mi></mrow></msubsup></mrow><annotation encoding="application/x-tex">k_{t,i}^C=W_i^{UK}c_t^{KV},\qquad v_{t,i}^C=W_i^{UV}c_t^{KV}</annotation></semantics></math></p>
+<p>缓存里不用存已经展开的每个
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>k</mi><mi>i</mi></msub><annotation encoding="application/x-tex">k_i</annotation></semantics></math>、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>v</mi><mi>i</mi></msub><annotation encoding="application/x-tex">v_i</annotation></semantics></math>，只存
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>c</mi><mrow><mi>K</mi><mi>V</mi></mrow></msup><annotation encoding="application/x-tex">c^{KV}</annotation></semantics></math>。这些上投影不是传统压缩算法的解压器，它们是端到端学习到的低秩表示。因此不是对任意已有
+K/V 做无损压缩。</p>
+<h2 id="section-3">三、矩阵吸收为何可以更快？</h2>
+<p>如果每步解码先把历史所有 latent 展开成完整的逐头
+K/V，会重新带来昂贵的计算和访存。关键是利用线性代数结合律：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>q</mi><mi>i</mi><mi>T</mi></msubsup><msubsup><mi>k</mi><mrow><mi>s</mi><mo>,</mo><mi>i</mi></mrow><mi>C</mi></msubsup><mo>=</mo><msubsup><mi>q</mi><mi>i</mi><mi>T</mi></msubsup><msubsup><mi>W</mi><mi>i</mi><mrow><mi>U</mi><mi>K</mi></mrow></msubsup><msubsup><mi>c</mi><mi>s</mi><mrow><mi>K</mi><mi>V</mi></mrow></msubsup><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><msubsup><mi>W</mi><mi>i</mi><mrow><mi>U</mi><mi>K</mi><mi>T</mi></mrow></msubsup><msub><mi>q</mi><mi>i</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup><msubsup><mi>c</mi><mi>s</mi><mrow><mi>K</mi><mi>V</mi></mrow></msubsup></mrow><annotation encoding="application/x-tex">q_i^T k_{s,i}^C=q_i^TW_i^{UK}c_s^{KV}=(W_i^{UKT}q_i)^T c_s^{KV}</annotation></semantics></math></p>
+<p>先将查询投影到潜空间，再直接与历史 latent 点积。对 value
+也可以把上投影移到聚合之后：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><munder><mo>∑</mo><mi>s</mi></munder><msub><mi>a</mi><mrow><mi>i</mi><mo>,</mo><mi>s</mi></mrow></msub><msubsup><mi>W</mi><mi>i</mi><mrow><mi>U</mi><mi>V</mi></mrow></msubsup><msubsup><mi>c</mi><mi>s</mi><mrow><mi>K</mi><mi>V</mi></mrow></msubsup><mo>=</mo><msubsup><mi>W</mi><mi>i</mi><mrow><mi>U</mi><mi>V</mi></mrow></msubsup><mrow><mo stretchy="true" form="prefix">(</mo><munder><mo>∑</mo><mi>s</mi></munder><msub><mi>a</mi><mrow><mi>i</mi><mo>,</mo><mi>s</mi></mrow></msub><msubsup><mi>c</mi><mi>s</mi><mrow><mi>K</mi><mi>V</mi></mrow></msubsup><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\sum_s a_{i,s} W_i^{UV}c_s^{KV}=W_i^{UV}\left(\sum_s a_{i,s}c_s^{KV}\right)</annotation></semantics></math></p>
+<p>这样主 attention 可以直接读压缩缓存。工程上不同 prefill/decode kernel
+可能采用展开或吸收模式：较小可缓存向量不代表所有路径一定有更少
+FLOPs。</p>
+<h2 id="section-4">四、RoPE 为什么要解耦？</h2>
+<p>普通 RoPE（Rotary Position Embedding，旋转位置编码）按 token
+的位置旋转 Q/K。如果对每个 head 的完整 key
+使用位置相关旋转，矩阵吸收不再能简单把位置相关变换移出历史 token
+的计算。</p>
+<p>MLA 将 key 拆成内容分量与专门的位置分量：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>k</mi><mrow><mi>t</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msubsup><mi>k</mi><mrow><mi>t</mi><mo>,</mo><mi>i</mi></mrow><mi>C</mi></msubsup><mo>;</mo><msubsup><mi>k</mi><mi>t</mi><mi>R</mi></msubsup><mo stretchy="true" form="postfix">]</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>q</mi><mrow><mi>t</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">[</mo><msubsup><mi>q</mi><mrow><mi>t</mi><mo>,</mo><mi>i</mi></mrow><mi>C</mi></msubsup><mo>;</mo><msubsup><mi>q</mi><mrow><mi>t</mi><mo>,</mo><mi>i</mi></mrow><mi>R</mi></msubsup><mo stretchy="true" form="postfix">]</mo></mrow></mrow><annotation encoding="application/x-tex">k_{t,i}=[k_{t,i}^C;k_t^R],\qquad q_{t,i}=[q_{t,i}^C;q_{t,i}^R]</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>k</mi><mi>t</mi><mi>R</mi></msubsup><annotation encoding="application/x-tex">k_t^R</annotation></semantics></math>
+是所有头共享的独立位置 key，缓存
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>c</mi><mi>t</mi><mrow><mi>K</mi><mi>V</mi></mrow></msubsup><annotation encoding="application/x-tex">c_t^{KV}</annotation></semantics></math>
+和
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>k</mi><mi>t</mi><mi>R</mi></msubsup><annotation encoding="application/x-tex">k_t^R</annotation></semantics></math>。打分包含内容点积和位置点积。这样既保留
+RoPE 的相对位置信息，又允许内容部分矩阵吸收。V2 也使用 Q
+的低秩压缩来降低训练激活开销；Q 不需为历史 token 持久保存在 KV cache
+中。</p>
+<h2 id="section-5">五、数量级示例</h2>
+<p>DeepSeek-V3 的常见配置
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mi>c</mi></msub><mo>=</mo><mn>512</mn></mrow><annotation encoding="application/x-tex">d_c=512</annotation></semantics></math>、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mi>R</mi></msub><mo>=</mo><mn>64</mn></mrow><annotation encoding="application/x-tex">d_R=64</annotation></semantics></math>，保存
+BF16 时，每 token 每层理想 payload：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mn>512</mn><mo>+</mo><mn>64</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>×</mo><mn>2</mn><mo>=</mo><mn>1152</mn><mspace width="0.222em"></mspace><mrow><mi mathvariant="normal">b</mi><mi mathvariant="normal">y</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">s</mi></mrow></mrow><annotation encoding="application/x-tex">(512+64)\times 2=1152\ \mathrm{bytes}</annotation></semantics></math></p>
+<p>对一个假想 60 层模型、131,072 token：</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>假设</th>
+<th style="text-align: right;">每层每 token</th>
+<th style="text-align: right;">60 层总量</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>GQA 8 KV heads × 128 维 × 双 K/V × BF16</td>
+<td style="text-align: right;">4096 B</td>
+<td style="text-align: right;">30 GiB</td>
+</tr>
+<tr class="even">
+<td>MLA 512 latent + 64 RoPE × BF16</td>
+<td style="text-align: right;">1152 B</td>
+<td style="text-align: right;">8.4375 GiB</td>
+</tr>
+</tbody>
+</table></div>
+<p>这是按指定假设比较的数学示例，而不是两个实际 checkpoint
+性能评测。还需计入量化元信息、TP、对齐和运行时缓存。</p>
+<h2 id="section-6">六、MLA 与 DSA、CSA2 的关系</h2>
+<ul>
+<li>MLA：每个 KV 条目存得更小，依然可以做全历史 attention。</li>
+<li><a href="dsa.html">DSA</a>：在 MLA 之上增加轻量 indexer，只精算
+Top-K 的历史位置；缓存还需保留全部可选 latent。</li>
+<li><a href="csa.html">CSA</a>：压缩的是历史 token
+数量；与向量维度压缩属于不同轴。</li>
+<li><a href="csa2.html">CSA2</a>：额外跨层共享全局主 KV 和索引；其具体单
+KV 表示并不等同于原始 MLA 的低秩重构。</li>
+</ul>
+<p><strong>记忆点：</strong> MLA 的核心组合是低秩联合 KV + 矩阵吸收 +
+解耦 RoPE。</p>
+<h2 id="section-7">原始资料</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2405.04434">DeepSeek-V2，§2.1.1
+Multi-Head Latent Attention</a></li>
+<li><a href="https://arxiv.org/abs/2412.19437">DeepSeek-V3
+技术报告</a></li>
+<li><a href="https://arxiv.org/abs/2512.02556">DeepSeek-V3.2
+技术报告</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="gqa.html"><small>上一篇</small>GQA / MQA · 分组 / 多查询注意力</a><a href="dsa.html"><small>下一篇</small>DSA · DeepSeek 稀疏注意力</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

@@ -1,0 +1,101 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CSA / HCA · 压缩稀疏 / 高压缩注意力 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、DSA 之后还剩什么问题？</a><a href="#section-2">二、历史序列压缩具体是什么？</a><a href="#section-3">三、CSA：压缩之后还要选 Top-K</a><a href="#section-4">四、HCA：为什么不再跑 Indexer？</a><a href="#section-5">五、复杂度与显存如何区别？</a><a href="#section-6">六、与 CSA2 的区别和取舍</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="swa.html">SWA</a><a class="currentlink" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 注意力 / CSA / HCA</p><header class="article-hero"><div class="eyebrow">注意力 · 图文详解</div><h1>CSA / HCA：压缩稀疏 / 高压缩注意力</h1><p class="alias">Compressed Sparse / Heavily Compressed Attention</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、DSA 之后还剩什么问题？</a><a href="#section-2">二、历史序列压缩具体是什么？</a><a href="#section-3">三、CSA：压缩之后还要选 Top-K</a><a href="#section-4">四、HCA：为什么不再跑 Indexer？</a><a href="#section-5">五、复杂度与显存如何区别？</a><a href="#section-6">六、与 CSA2 的区别和取舍</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、DSA 之后还剩什么问题？</h2>
+<p>DSA 少算很多历史位置，但为了后续 query
+可从任意位置选择，仍要保存全部可选的 KV
+与索引键。如果百万上下文中每层仍有百万主 KV 条目，即使单条又经过 MLA
+或数值量化，缓存也会很大。</p>
+<p>CSA（Compressed Sparse
+Attention）多做一步：<strong>先沿序列维度压缩历史，再在压缩条目中选择相关位置</strong>。HCA（Heavily
+Compressed Attention）则用更高的压缩率，并对压缩后的历史做密集
+attention。</p>
+<figure>
+<img src="diagrams/csa.svg"
+alt="CSA 与 HCA：压缩相同历史，选择路径不同" />
+<figcaption aria-hidden="true">CSA 与
+HCA：压缩相同历史，选择路径不同</figcaption>
+</figure>
+<h2 id="section-2">二、历史序列压缩具体是什么？</h2>
+<p>假设原始可见历史长度
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>，压缩倍率
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>，主
+KV 条目数近似
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌊</mo><mi>L</mi><mi>/</mi><mi>m</mi><mo stretchy="false" form="postfix">⌋</mo></mrow><annotation encoding="application/x-tex">\lfloor L/m\rfloor</annotation></semantics></math>（实际边界依压缩器和因果掩码）。每个条目是训练得到的聚合表示，不是
+token 文本拼起来，也不是可无损逐字恢复的压缩档案。</p>
+<p>V4 的 CSA 压缩器存在重叠：压缩比
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math>
+时，每个主条目由约
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2</mn><mi>m</mi></mrow><annotation encoding="application/x-tex">2m</annotation></semantics></math>
+个原始位置参与构成，相邻条目重叠部分。位置编码也参与压缩过程。CSA2
+简化为非重叠压缩，去除压缩器中的 APE，并由主 KV 投影生成索引 K。</p>
+<h2 id="section-3">三、CSA：压缩之后还要选 Top-K</h2>
+<p>对当前 query，索引器评估可见压缩位置，再选相关条目：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>C</mi><mo>=</mo><mrow><mi mathvariant="normal">C</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">m</mi><mi mathvariant="normal">p</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">s</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mi>H</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="1.0em"></mspace><msub><mi>𝒮</mi><mi>t</mi></msub><mo>=</mo><mo>TopK</mo><mrow><mo stretchy="true" form="prefix">(</mo><mrow><mi mathvariant="normal">I</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">x</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>q</mi><mi>t</mi></msub><mo>,</mo><mi>C</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">C=\mathrm{Compress}(H),\quad \mathcal S_t=\operatorname{TopK}(\mathrm{Index}(q_t,C))</annotation></semantics></math></p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>O</mi><mi>t</mi></msub><mo>=</mo><mrow><mi mathvariant="normal">A</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">n</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>q</mi><mi>t</mi></msub><mo>,</mo><mrow><mo stretchy="true" form="prefix">[</mo><msub><mi>C</mi><msub><mi>𝒮</mi><mi>t</mi></msub></msub><mo>;</mo><mi>K</mi><msub><mi>V</mi><mrow><mi>S</mi><mi>W</mi><mi>A</mi></mrow></msub><mo stretchy="true" form="postfix">]</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O_t=\mathrm{Attention}\left(q_t,[C_{\mathcal S_t};KV_{SWA}]\right)</annotation></semantics></math></p>
+<p>保留近期原始窗口，可以避免压缩掉近期细节，也可以在压缩块尚未完整时保持局部信息可见。</p>
+<p>示例
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>=</mo><mn>131072</mn><mo>,</mo><mi>m</mi><mo>=</mo><mn>4</mn></mrow><annotation encoding="application/x-tex">L=131072,m=4</annotation></semantics></math>；得到约
+32,768 主条目，而不是 131,072。假设取 Top-512，主注意力至多读取这 512
+个全局条目加窗口 KV；每条可能覆盖多个原始 token 的信息。</p>
+<h2 id="section-4">四、HCA：为什么不再跑 Indexer？</h2>
+<p>如果压缩比进一步提高，例如
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mo>=</mo><mn>128</mn></mrow><annotation encoding="application/x-tex">m=128</annotation></semantics></math>，131,072
+token 约只剩 1024 个全局条目。直接对压缩后的所有条目 attention
+可能比先做复杂检索更合适；仍配合近期 SWA。HCA 的全局部分没有 Top-K
+选择，但它绝不是对原始全部 token 做完整注意力。</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>路径</th>
+<th style="text-align: right;">131,072 个原始 token</th>
+<th style="text-align: right;">全局主注意力</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>DSA（未压缩）</td>
+<td style="text-align: right;">131,072 条可选</td>
+<td style="text-align: right;">Top-K</td>
+</tr>
+<tr class="even">
+<td>CSA m=4</td>
+<td style="text-align: right;">32,768 条可选</td>
+<td style="text-align: right;">Top-K</td>
+</tr>
+<tr class="odd">
+<td>HCA m=128</td>
+<td style="text-align: right;">1,024 条</td>
+<td style="text-align: right;">全部压缩条目</td>
+</tr>
+</tbody>
+</table></div>
+<p>以上为简化的成熟历史示例。实际 Top-K 与窗口大小、各层配比依
+checkpoint。</p>
+<h2 id="section-5">五、复杂度与显存如何区别？</h2>
+<p>若每条主 KV 字节数为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>v</mi><annotation encoding="application/x-tex">v</annotation></semantics></math>、有
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>N</mi><mi>g</mi></msub><annotation encoding="application/x-tex">N_g</annotation></semantics></math>
+个独立产生全局 KV 的层，单序列全局主 KV 近似：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>M</mi><mrow><mi>g</mi><mi>l</mi><mi>o</mi><mi>b</mi><mi>a</mi><mi>l</mi></mrow></msub><mo>≈</mo><msub><mi>N</mi><mi>g</mi></msub><mfrac><mi>L</mi><mi>m</mi></mfrac><mi>v</mi></mrow><annotation encoding="application/x-tex">M_{global}\approx N_g\frac{L}{m}v</annotation></semantics></math></p>
+<p>不含索引键、局部窗口等。CSA 核心 attention 每步至多
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>k</mi><mo>+</mo><mi>W</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(k+W)</annotation></semantics></math>；全域索引器仍至少扫描
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mi>/</mi><mi>m</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(L/m)</annotation></semantics></math>
+个条目。HCA 核心 attention 每步约
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mi>/</mi><mi>m</mi><mo>+</mo><mi>W</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(L/m+W)</annotation></semantics></math>；prefill
+整段累积成本约
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>L</mi><mn>2</mn></msup><mi>/</mi><mi>m</mi><mo>+</mo><mi>L</mi><mi>W</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(L^2/m+LW)</annotation></semantics></math>。这里固定头数和维度，并不等于全模型复杂度。</p>
+<h2 id="section-6">六、与 CSA2 的区别和取舍</h2>
+<p>CSA/HCA
+的共同点是序列压缩，前者用内容相关筛选、后者更强压缩后遍历。CSA2
+进一步引入 Full / Reindex / Reuse，让层间共享
+cache，减少索引重复和读取，并引入分层候选池。它们都与模型结构和训练耦合，不能假定拿任意权重打开一个配置即可使用。</p>
+<p><strong>记忆点：</strong> DSA 是在原始历史中找，CSA
+在压缩历史中找，HCA 在高度压缩历史中全部看，CSA2 还让层之间复用。</p>
+<h2 id="section-7">原始资料</h2>
+<ul>
+<li><a
+href="https://arxiv.org/html/2609.19969v1#S2.SS3">DeepSeek-V4.1-Flash
+技术报告 §2.3 对 V4 CSA 的回顾</a></li>
+<li><a
+href="https://nvidia.github.io/TensorRT-LLM/latest/features/sparse-attention.html">NVIDIA
+TensorRT-LLM Sparse Attention</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="swa.html"><small>上一篇</small>SWA · 滑动窗口注意力</a><a href="csa2.html"><small>下一篇</small>CSA2 · 压缩稀疏注意力 2</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

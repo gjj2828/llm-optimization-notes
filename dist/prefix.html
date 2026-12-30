@@ -1,0 +1,72 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prefix Cache · 前缀缓存 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、为什么聊天和
+Agent 特别适合 Prefix Cache？</a><a href="#section-2">二、命中规则不是文本看上去相同</a><a href="#section-3">三、RadixAttention 如何管理？</a><a href="#section-4">四、缓存命中到底省了多少？</a><a href="#section-5">五、用户侧如何提高命中？</a><a href="#section-6">六、缓存并不等于免费或无运算</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="currentlink" href="prefix.html">Prefix Cache</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 推理系统 / Prefix Cache</p><header class="article-hero"><div class="eyebrow">推理系统 · 图文详解</div><h1>Prefix Cache：前缀缓存</h1><p class="alias">Prefix / Radix Cache</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、为什么聊天和
+Agent 特别适合 Prefix Cache？</a><a href="#section-2">二、命中规则不是文本看上去相同</a><a href="#section-3">三、RadixAttention 如何管理？</a><a href="#section-4">四、缓存命中到底省了多少？</a><a href="#section-5">五、用户侧如何提高命中？</a><a href="#section-6">六、缓存并不等于免费或无运算</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、为什么聊天和
+Agent 特别适合 Prefix Cache？</h2>
+<p>多轮对话、工具调用、重复系统提示中，相邻请求通常有很长的完全相同前缀。每次重新计算一遍历史不但浪费算力，还增加
+TTFT（Time to First Token，首 token 延迟）。</p>
+<p>自回归 Transformer 使用因果 attention，所以只要模型配置相同、前缀
+token 完全相同，前缀位置的 KV 就不依赖后面追加的内容，可以直接复用。</p>
+<figure>
+<img src="diagrams/prefix.svg" alt="共享前缀、后缀分支与缓存命中" />
+<figcaption aria-hidden="true">共享前缀、后缀分支与缓存命中</figcaption>
+</figure>
+<h2 id="section-2">二、命中规则不是文本看上去相同</h2>
+<p>典型引擎按 token 序列、模型权重/适配器、位置或其它影响 KV
+的配置确定可复用前缀。不同服务的缓存
+key、租户隔离和最短前缀门槛可能不一样。Provider 的 Prompt Cache
+是服务层功能，不意味着任何同文本的 API 请求都必定命中。</p>
+<p>举例：</p>
+<pre class="text"><code>A: [system][history][tool result X][question A]
+B: [system][history][tool result X][question B]
+C: [system][history changed][tool result X][question C]</code></pre>
+<p>B 可复用 A 的共同前缀；C 如果中间 token
+发生改变，之后虽然文字相同，也不再是同一个因果前缀。参数如采样温度一般不改变给定
+token 输入的 K/V，但框架如何建立 cache
+key、推理配置是否改变内部前缀，应以对应服务为准。</p>
+<h2 id="section-3">三、RadixAttention 如何管理？</h2>
+<p>SGLang 的 RadixAttention 用压缩前缀树组织 token 序列与对应 cache
+块。一条共享路径代表多个请求共同的前缀，分叉点之后保有独立后缀。它和
+PagedAttention
+类似，可以利用非连续存储和细粒度回收，重点是缓存复用的索引结构与调度。</p>
+<p>当内存不足，未被活跃请求引用的缓存可按策略淘汰；短期复用率高的前缀应优先保留。跨
+worker 复用则可能需要同步/传输或更高级的路由。</p>
+<h2 id="section-4">四、缓存命中到底省了多少？</h2>
+<p>设完整提示长度
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>，命中前缀
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>P</mi><annotation encoding="application/x-tex">P</annotation></semantics></math>，新后缀
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mo>=</mo><mi>L</mi><mo>−</mo><mi>P</mi></mrow><annotation encoding="application/x-tex">S=L-P</annotation></semantics></math>。需要只对
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>S</mi><annotation encoding="application/x-tex">S</annotation></semantics></math>
+个新 query 建立 KV，但每个新 query 仍要关注其之前可见的前缀。对于 dense
+attention，忽略头维度等，剩余配对数：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mi>S</mi><mo>+</mo><mfrac><mrow><mi>S</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>S</mi><mo>+</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mn>2</mn></mfrac></mrow><annotation encoding="application/x-tex">P S+\frac{S(S+1)}2</annotation></semantics></math></p>
+<p>而完整 prefill 约为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mo>+</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mn>2</mn></mrow><annotation encoding="application/x-tex">L(L+1)/2</annotation></semantics></math>。</p>
+<p>如果 L=100,000、P=90,000、S=10,000，核心配对约 0.95 billion vs 5
+billion，约剩 19%；线性投影/FFN 的 token 计算则约剩
+10%。这是示意，不等于 TTFT 或实际计费必然降低同样比例。</p>
+<h2 id="section-5">五、用户侧如何提高命中？</h2>
+<ul>
+<li>把长期不变的系统说明、工具
+schema、文档放前面，易变任务内容放后面。</li>
+<li>稳定工具顺序和序列化方式，避免每轮改变前面时间戳或动态设置。</li>
+<li>不要假设切换模型可复用同一缓存；不同模型一般不兼容。具体 API
+中可支持在历史末尾追加配置更新，但这是产品特定机制。</li>
+</ul>
+<p>缓存可能过期、被逐出或落到其他 worker，因此必须读实际响应的 cached
+token 或引擎命中率，而不是只按文本推测。缓存中的安全隔离尤其重要。</p>
+<h2 id="section-6">六、缓存并不等于免费或无运算</h2>
+<p>命中节约 prefill 计算，不影响后续 decode
+每步读取/关注历史的必要性。外部存储中的 KV 如果要传回
+GPU，仍有带宽、时延开销。服务端会在 HBM、host memory、SSD
+间权衡保存成本与计算成本。</p>
+<p><strong>记忆点：</strong> Prefix Cache
+是“同一份前缀不再计算两次”，不是“后缀不再需要前缀”。</p>
+<h2 id="section-7">原始资料</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2312.07104">SGLang: Efficient
+Execution of Structured Language Model Programs</a></li>
+<li><a
+href="https://developers.openai.com/api/docs/guides/prompt-caching">OpenAI
+API Prompt Caching（服务特定行为）</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="paged.html"><small>上一篇</small>PagedAttention · 分页注意力</a><a href="quant.html"><small>下一篇</small>Quantization · 量化</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>

@@ -1,0 +1,185 @@
+from pathlib import Path
+from html import escape
+from math import sin,cos,pi
+D=Path('dist/diagrams'); D.mkdir(parents=True,exist_ok=True)
+INK='#183844'; MUT='#56747b'; TEAL='#087e79'; GREEN='#d4efeb'; BLUE='#dcecf9'; BBLUE='#317aae'; GOLD='#fae9bf'; ORANGE='#ae761a'; GREY='#e5ecef'; BORDER='#b6cbd0'
+class SVG:
+ def __init__(self,name,title,h=300,w=760):
+  self.name=name; self.s=[f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" aria-label="{escape(title)}"><title>{escape(title)}</title><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10Z" fill="{MUT}"/></marker></defs><rect width="{w}" height="{h}" rx="16" fill="#f6fafb"/>']; self.text(w/2,31,title,22,INK,True)
+ def text(self,x,y,t,size=17,color=INK,b=False,anchor='middle'):
+  self.s.append(f'<text x="{x}" y="{y}" font-family="system-ui, sans-serif" font-size="{size}" font-weight="{700 if b else 500}" text-anchor="{anchor}" fill="{color}">{escape(t)}</text>')
+ def box(self,x,y,w,h,lines,fill=GREY,stroke=BORDER):
+  self.s.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="9" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>')
+  if isinstance(lines,str):lines=[lines]
+  for i,t in enumerate(lines):self.text(x+w/2,y+h/2+6+(i-(len(lines)-1)/2)*22,t,18 if len(t)<20 else 15,INK,i==0)
+ def line(self,x1,y1,x2,y2,arrow=True,color=MUT,dash=False):
+  self.s.append(f'<path d="M{x1} {y1} L{x2} {y2}" stroke="{color}" stroke-width="2" fill="none"'+(' stroke-dasharray="5 5"' if dash else '')+(' marker-end="url(#arrow)"' if arrow else '')+'/>')
+ def path(self,d,arrow=True,color=MUT,dash=False):
+  self.s.append(f'<path d="{d}" stroke="{color}" stroke-width="2" fill="none"'+(' stroke-dasharray="5 5"' if dash else '')+(' marker-end="url(#arrow)"' if arrow else '')+'/>')
+ def block(self,x,y,w,h,txt='',fill=BLUE,stroke=BORDER):
+  self.s.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="4" fill="{fill}" stroke="{stroke}"/>')
+  if txt:self.text(x+w/2,y+h/2+5,txt,15)
+ def done(self): D.joinpath(self.name+'.svg').write_text(''.join(self.s)+'</svg>',encoding='utf-8')
+def flow(name,title,labels,desc=None):
+ o=SVG(name,title,200); gap=22; margin=15; n=len(labels);w=(760-2*margin-(n-1)*gap)/n
+ for i,t in enumerate(labels):
+  x=margin+i*(w+gap);o.box(x,62,w,80,t,[BLUE,GREEN,GOLD,BLUE,GREEN][i%5])
+  if i<n-1:o.line(x+w+2,102,x+w+gap-4,102)
+ if desc:o.text(380,175,desc,15,MUT)
+ o.done()
+# MHA: fork of Q/K/V, addition of mask, multiply
+o=SVG('mha','MHA：从相似度到内容聚合',280)
+o.box(30,92,100,82,['输入 X','L × D']); 
+for i,(txt,col) in enumerate([('Q：查询',BLUE),('K：索引',BLUE),('V：内容',GOLD)]):
+ yy=57+i*71;o.box(182,yy,135,52,txt,col);o.path(f'M130 133 L152 133 L152 {yy+26} L178 {yy+26}')
+o.box(369,74,160,69,['QKᵀ + Mask','Softmax'],GREEN);o.path('M317 83 L340 83 L340 93 L365 93');o.path('M317 154 L340 154 L340 126 L365 126')
+o.box(584,99,148,70,['加权求和','Attention O'],GREEN);o.line(529,109,580,128);o.path('M317 225 L552 225 L552 151 L580 151');o.text(380,260,'各个 head 可并行，最后拼接并映射回隐藏维度',16,MUT);o.done()
+# GQA head mapping graphic
+o=SVG('gqa','相同的 4 个 Query heads，不同的 KV 共享程度',315)
+for j,(name,groups,col) in enumerate([('MHA',4,BLUE),('GQA',2,GREEN),('MQA',1,GOLD)]):
+ x=18+j*250;o.text(x+112,64,f'{name} · {groups} KV heads',19,INK,True)
+ for i in range(4):o.block(x+i*55,82,45,47,f'Q{i+1}',BLUE)
+ for k in range(groups):
+  cx=x+ (k+0.5)*220/groups; o.block(cx-25,198,50,47,f'KV{k+1}',col)
+  for i in range(k*4//groups,(k+1)*4//groups):o.line(x+i*55+22.5,132,cx,195)
+ o.text(x+108,279,{4:'每头独立',2:'每两头共享',1:'所有头共享'}[groups],17,MUT)
+o.done()
+# MLA 
+o=SVG('mla','MLA：只缓存低维表示，位置分量单独保存',328)
+o.box(20,113,113,85,['隐状态 h','D 维'])
+o.box(180,61,169,81,['Wᴰᴷⱽ 下投影','latent cKV'],GREEN);o.box(180,188,169,65,['RoPE 分量','共享 kᴿ'],GOLD)
+o.path('M133 150 L151 150 L151 101 L176 101');o.path('M133 153 L151 153 L151 220 L176 220')
+o.box(403,110,148,91,['KV cache','cKV + kᴿ'],BLUE);o.line(349,101,399,138);o.line(349,220,399,172)
+o.box(602,109,136,91,['Attention','矩阵吸收'],GREEN);o.line(551,155,598,155);o.text(380,302,'示例 512 + 64 维；无需保存每头展开的完整 K 与 V',16,MUT);o.done()
+# DSA
+o=SVG('dsa','DSA：Index 分数 → Top-K → 主 Attention',305)
+scores=[0.2,2.1,0.3,4.0,0.9,3.5,0.1,1.5];chosen={1,3,5}
+for i,v in enumerate(scores):
+ x=37+i*87;o.block(x,55,76,40,f'KV {i+1}',GREEN if i in chosen else GREY)
+ o.block(x+13,174-v*15,50,v*15+6,f'{v:.1f}',GREEN if i in chosen else BLUE)
+ o.line(x+38,96,x+38,103,False)
+ if i in chosen:o.path(f'M{x+38} 184 L{x+38} 202 L{238+(i//2)*100} 217',True,TEAL)
+o.box(162,220,436,50,['主注意力仅聚合位置 4、6、2'],GREEN)
+o.text(380,291,'未选中的 KV 仍保留，后续 query 的选择可以不同',16,MUT);o.done()
+# SWA masks
+o=SVG('swa','因果全注意力与滑动窗口可见矩阵',345)
+for j,label in enumerate(['Full · 全历史','SWA · W=3']):
+ left=95+381*j;top=83;n=7;size=27;o.text(left+90,61,label,18,INK,True)
+ for r in range(n):
+  for c in range(n):
+   allowed=c<=r and(j==0 or c>=r-2);o.block(left+c*size,top+r*size,size-2,size-2,'',GREEN if allowed else '#f0f3f4',TEAL if allowed else '#dce4e6')
+ o.text(left+90,294,'Key 位置 s',16,MUT);o.text(left-27,top+92,'Q',16,INK,True)
+o.text(380,330,'绿色表示可参与当前 query 的位置；滑窗的宽度固定',16,MUT);o.done()
+# compression rows
+def compresspic(name,title,overlap=False):
+ o=SVG(name,title,265)
+ for i in range(8):o.block(33+i*88,60,74,44,f'T{i+1}',BLUE)
+ for j in range(4 if not overlap else 3):
+  cx=33+(j*2+(1 if overlap else .5))*88+37; o.box(cx-47,171,94,49,f'C{j+1}',GREEN)
+  for i in range(j*2,min(8,j*2+(4 if overlap else 2))):o.line(33+i*88+37,106,cx,168,True,TEAL)
+ o.text(380,246,'学习得到的聚合条目，不是可无损解压的 token',16,MUT);o.done()
+compresspic('compress2','序列压缩示意：每 2 个历史 token 形成一个主 KV')
+compresspic('overlap','CSA 重叠压缩示意：步长 2、每条覆盖 4 个位置',True)
+# CSA 
+o=SVG('csa','CSA 和 HCA 对压缩历史的两种读取方式',325)
+o.box(20,113,138,74,['原始历史','L tokens'],BLUE);o.box(205,56,155,78,['CSA 压缩','例如 m=4'],GREEN);o.box(205,204,155,78,['HCA 重压缩','例如 m=128'],GOLD)
+o.path('M158 150 L180 150 L180 95 L200 95');o.path('M158 150 L180 150 L180 243 L200 243')
+o.box(408,56,134,78,['Indexer','选 Top-K'],GREEN);o.line(360,95,404,95)
+o.box(594,56,146,78,['稀疏主注意力','+ 局部窗口'],BLUE);o.line(542,95,590,95);o.box(408,204,134,78,['压缩全历史','不用 Top-K'],GOLD);o.line(360,243,404,243);o.box(594,204,146,78,['密集压缩注意力','+ 局部窗口'],BLUE);o.line(542,243,590,243)
+o.text(380,309,'两者都减少全局缓存条目数；HCA 仍依赖压缩后历史长度',15,MUT);o.done()
+# CSA2: overview
+o=SVG('csa2-flow','CSA2：全局压缩记忆 + 近期细节',328)
+o.box(22,128,113,72,['当前 Q','与历史'])
+o.box(181,55,167,70,['全局历史 KV','压缩/跨层共享'],GREEN)
+o.box(181,224,167,67,['近期 SWA KV','当前层独有'],GOLD)
+o.path('M135 154 L155 154 L155 90 L176 90');o.path('M135 172 L155 172 L155 257 L176 257')
+o.box(399,55,134,70,['Indexer','Top-K'],GREEN);o.line(348,90,395,90)
+o.box(579,140,155,73,['主 Attention','两路一起聚合'],BLUE);o.path('M533 90 L555 90 L555 160 L575 160');o.path('M348 257 L555 257 L555 195 L575 195');o.text(380,313,'远处信息稀疏选择，近期窗口不做序列压缩',16,MUT);o.done()
+flow('csa2-projection','CSA2 主 KV 和 Indexer K 共用生成路径',[['隐藏状态'],['非重叠压缩器'],['主 KV'],['投影获得 Index K']],'主 KV 供主注意力使用；Index K 用于相关性评分')
+# full/reindex/reuse main visualization
+o=SVG('csa2-modes','跨层共享：Full / Reindex / Reuse',370)
+for i,(lbl,rows) in enumerate([('Full',['新主 KV / Index K','新 Index Q','新 Top-K']),('Reindex',['共享主 KV / Index K','新 Index Q','新 Top-K']),('Reuse',['共享主 KV / Index K','无 Index Q','复用 Top-K'])]):
+ x=22+i*247;o.text(x+111,62,lbl,22,INK,True)
+ for k,r in enumerate(rows):o.box(x,82+k*65,223,49,r,GREEN if ('新' in r) else GOLD if ('复用' in r or '共享' in r) else GREY)
+ o.box(x,285,223,54,['本层 Q、SWA KV','主 Attention'],BLUE)
+ if i<2:o.line(x+224,106,x+243,106,True,TEAL)
+ if i==1:o.line(x+224,236,x+243,236,True,TEAL)
+ o.line(x+111,260,x+111,281)
+o.text(380,357,'共享的是全局 KV 和/或索引；各层仍计算独立输出',16,MUT);o.done()
+# individual modes
+flow('csa2-full','Full 层：完整生成和选择',[['生成主 KV','投影 Index K'],['Index Q','全局打分'],['Top-K'],['主 Attention','本层 Q + SWA']])
+flow('csa2-reindex','Reindex 层：共享缓存但重新选择',[['复用主 KV','复用 Index K'],['本层 Index Q','重新评分'],['新 Top-K'],['本层 Attention']])
+flow('csa2-reuse','Reuse 层：共享缓存和最近选择',[['复用主 KV'],['复用 Top-K','不做 Indexer'],['本层 Q / SWA'],['本层 Attention']])
+# individual vs shared caches
+o=SVG('csa2-sharing','每层独立全局缓存 vs 多层共享全局缓存',330)
+o.text(192,62,'普通架构',20,INK,True);o.text(560,62,'CSA2 示例',20,INK,True)
+for j in range(4):
+ y=80+j*54;o.box(28,y,110,41,f'Layer {j}',BLUE);o.box(212,y,120,41,f'KV {j}',GREY);o.line(138,y+20,209,y+20)
+ o.box(412,y,110,41,['Full','Reuse','Reindex','Reuse'][j],BLUE)
+o.box(612,138,122,79,['共享主 KV','Index K'],GREEN)
+for j in range(4):o.path(f'M522 {100+j*54} L567 {100+j*54} L567 177 L608 177',True,TEAL)
+o.text(380,310,'右图为示意；真模型的 Full 层、压缩比和缓存来源由 checkpoint 定义',15,MUT);o.done()
+# CSA2 hierarchical
+o=SVG('csa2-hier','分层索引：候选池与最终 Top-K 不是一回事',357)
+o.box(20,107,155,79,['全部压缩位置','例如 500,000'],BLUE);o.box(220,107,154,79,['首个 Full','全域 Indexer'],GREEN);o.line(175,147,216,147)
+o.box(425,57,145,64,['本层 Top-512','直接 Attention'],BLUE);o.path('M374 147 L398 147 L398 89 L421 89')
+o.box(425,201,145,80,['高分块候选池','2048 × 8','最多 16,384'],GOLD);o.path('M374 147 L398 147 L398 241 L421 241')
+for j in range(2):
+ yy=173+j*94;o.box(616,yy,126,70,[f'Reindex {j+1}','新 Top-512'],GREEN);o.path(f'M570 241 L591 241 L591 {yy+35} L612 {yy+35}')
+o.text(380,337,'初次全域扫描仍存在；后续 Reindex 只在候选池内打分',16,MUT);o.done()
+# CED
+o=SVG('ced','CED：绝大部分输入只经过 encoder，生成走完整路径',300)
+o.text(31,66,'Prefill',20,INK,True,'start');o.box(24,78,112,55,['长 Prompt'],BLUE);o.box(181,78,180,55,['Causal Encoder'],GREEN);o.line(136,105,177,105);o.box(418,78,310,55,['全局共享 KV + 近期 decoder 状态'],GOLD);o.line(361,105,414,105)
+o.text(31,185,'Decode',20,INK,True,'start');o.box(24,197,112,55,['新 token'],BLUE);o.box(181,197,180,55,['Causal Encoder'],GREEN);o.line(136,224,177,224);o.box(407,197,180,55,['Decoder'],BLUE);o.line(361,224,403,224);o.box(636,197,92,55,['logits'],GREEN);o.line(587,224,632,224);o.path('M573 133 L573 161 L497 161 L497 193',True,ORANGE);o.text(380,284,'图示省略局部窗口 replay 和训练细节',15,MUT);o.done()
+# MOE
+o=SVG('moe','MoE：按 token 选择专家，未激活专家不计算当前 token',310)
+o.box(23,116,113,70,['Token x'],BLUE);o.box(182,116,122,70,['Router','Top-2'],GOLD);o.line(136,151,178,151)
+for i in range(4):
+ yy=52+i*59;o.box(360,yy,143,46,f'Expert {i+1}',GREEN if i in [0,2] else GREY)
+ if i in [0,2]:o.path(f'M304 151 L331 151 L331 {yy+23} L356 {yy+23}',True,TEAL);o.path(f'M503 {yy+23} L550 {yy+23} L550 151 L584 151',True,TEAL)
+o.box(588,116,148,70,['加权汇合','输出 y'],GREEN);o.text(380,292,'绿色为当前 token 激活专家；其它 token 可能选不同专家',16,MUT);o.done()
+# Flash
+o=SVG('flash','FlashAttention：中间 score 尽量留在片上',300)
+for j,(label,col) in enumerate([('普通显式矩阵',GOLD),('FlashAttention',GREEN)]):
+ y=61+j*113;o.text(15,y+37,label,17,INK,True,'start')
+ o.box(180,y,142,74,['HBM','Q、K、V'],BLUE);o.box(368,y,142,74,['计算 / SRAM','score、softmax'],col);o.box(556,y,182,74,['HBM','L×L 矩阵 + O'] if j==0 else ['HBM','只写 O 等必要状态'],col);o.line(322,y+37,364,y+37);o.line(510,y+37,552,y+37)
+ if j==0:o.path(f'M556 {y+57} L532 {y+57} L532 {y+65} L514 {y+65}',True,ORANGE)
+o.text(380,285,'在线 softmax 跨 tile 归一化，完整数学定义不变',16,MUT);o.done()
+# Paged
+o=SVG('paged','逻辑序列连续，显存块不必连续',318)
+for i,txt in enumerate(['A0','A1','A2']):o.block(123+i*196,64,110,48,txt,BLUE)
+o.text(25,94,'逻辑块',17,INK,True,'start')
+phys=[7,2,12];xs=[40,179,318,457,596]
+for i,n in enumerate([2,5,7,10,12]):o.box(xs[i],211,122,52,f'P{n}',GREEN if n in phys else GREY)
+for i,n in enumerate(phys):
+ j=[2,5,7,10,12].index(n);o.line(178+i*196,113,xs[j]+61,207)
+o.text(380,164,'Block table = [7, 2, 12]',20,INK,True);o.text(380,295,'未使用的物理块可分配给其它请求',16,MUT);o.done()
+# Prefix
+o=SVG('prefix','复用公共前缀，不同后缀分别计算',292)
+o.box(22,112,142,67,['System'],GREEN);o.box(212,112,142,67,['聊天历史'],GREEN);o.line(164,146,208,146);o.box(401,112,142,67,['工具结果'],GREEN);o.line(354,146,397,146)
+o.box(603,61,136,65,['请求 A','问题 A'],BLUE);o.box(603,195,136,65,['请求 B','问题 B'],GOLD);o.path('M543 146 L572 146 L572 93 L599 93');o.path('M543 146 L572 146 L572 227 L599 227');o.text(282,219,'公共前缀 KV 已计算并复用',17,TEAL,True);o.text(380,280,'中间 token 改变会让其后的缓存前缀不同',15,MUT);o.done()
+# Quant
+o=SVG('quant','低位宽表示 + Scale：量化不是直接删除数据',267)
+o.box(24,63,184,66,['浮点数值','-1.4, -0.5, 0.3, 1.8'],BLUE);o.box(289,63,184,66,['INT4 编码','-5, -2, 1, 7'],GREEN);o.box(552,63,184,66,['重构近似值','-1.286, …, 1.8'],GOLD);o.line(208,96,285,96);o.line(473,96,548,96)
+o.box(289,175,184,49,['Scale ≈ 0.257'],GOLD);o.path('M381 175 L381 135',True,ORANGE);o.path('M473 200 L644 200 L644 133',True,ORANGE);o.text(380,252,'数据位宽降低，但 scale、格式和计算路径仍有成本',16,MUT);o.done()
+# Spec
+o=SVG('spec','投机解码（Greedy 示例）：验证、接受前缀、校正',315)
+o.text(23,81,'Draft',18,INK,True,'start')
+for i,t in enumerate(['今天','天气','真','好']):o.block(145+i*143,55,127,53,t,GREEN if i<2 else GOLD if i==2 else GREY)
+o.text(23,166,'Target',18,INK,True,'start')
+for i,t in enumerate(['今天','天气','很','不可继续验证']) :o.block(145+i*143,139,127,53,t,GREEN if i<3 else GREY)
+for i in range(3):o.line(208+i*143,109,208+i*143,136,True,TEAL if i<2 else ORANGE)
+o.text(23,250,'提交',18,INK,True,'start')
+for i,t in enumerate(['今天','天气','很']):o.block(145+i*143,222,127,53,t,GREEN)
+o.text(715,252,'重新提议',16,MUT,True,'end');o.text(380,301,'错误位置后的草稿历史不可直接提交',16,MUT);o.done()
+# P/D
+flow('pd','P/D 分离：两个异构资源池独立调度',[['请求','Prompt'],['Prefill 池','并行处理输入'],['KV Transfer','网络 / 显存'],['Decode 池','连续 batch'],['流式输出']],'TTFT 关心首 token；TPOT 关心持续生成')
+# Parallel
+o=SVG('parallel','并行模式：拆不同轴，而不是同一种多 GPU',360)
+labels=[('DP','请求 A → GPU 0','请求 B → GPU 1'),('TP','同一矩阵 W₀','同一矩阵 W₁'),('PP','Layer 0–19','Layer 20–39'),('EP','专家子集 A','专家子集 B'),('CP','Token 0–L/2','Token L/2–L')]
+for i,(a,b,c) in enumerate(labels):
+ y=51+i*57;o.text(25,y+22,a,18,INK,True,'start');o.box(112,y,267,43,b,BLUE);o.box(463,y,267,43,c,GREEN)
+ if i>0:o.line(379,y+21,459,y+21,True,TEAL)
+ else:o.text(421,y+27,'独立',15,MUT)
+o.text(380,349,'同一物理卡可能在不同计算阶段属于不同逻辑并行组',16,MUT);o.done()
+print('SVG diagrams:',len(list(D.glob('*.svg'))))

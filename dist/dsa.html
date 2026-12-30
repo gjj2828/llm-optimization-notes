@@ -1,0 +1,108 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DSA · DeepSeek 稀疏注意力 详解 | 大模型优化技术速查</title><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、问题：MLA
+省缓存，但全注意力仍然很贵</a><a href="#section-2">二、Lightning Indexer
+怎样筛选历史？</a><a href="#section-3">三、主 Attention 后续做什么？</a><a href="#section-4">四、复杂度到底降了多少？</a><a href="#section-5">五、如何训练 Indexer？</a><a href="#section-6">六、DSA 和 SWA / CSA / CSA2
+有何区别？</a><a href="#section-7">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="gqa.html">GQA / MQA</a><a class="" href="mla.html">MLA</a><a class="currentlink" href="dsa.html">DSA</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 注意力 / DSA</p><header class="article-hero"><div class="eyebrow">注意力 · 图文详解</div><h1>DSA：DeepSeek 稀疏注意力</h1><p class="alias">DeepSeek Sparse Attention</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（7 节）</summary><nav><a href="#section-1">一、问题：MLA
+省缓存，但全注意力仍然很贵</a><a href="#section-2">二、Lightning Indexer
+怎样筛选历史？</a><a href="#section-3">三、主 Attention 后续做什么？</a><a href="#section-4">四、复杂度到底降了多少？</a><a href="#section-5">五、如何训练 Indexer？</a><a href="#section-6">六、DSA 和 SWA / CSA / CSA2
+有何区别？</a><a href="#section-7">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、问题：MLA
+省缓存，但全注意力仍然很贵</h2>
+<p>MLA 将每个 token 的 KV 压小，然而在 128K 或百万级上下文里，单个 query
+仍可能需要访问全部历史。许多远处 token
+对当前生成其实不重要。DSA（DeepSeek Sparse Attention）是 DeepSeek-V3.2
+引入的内容相关稀疏注意力：先用一个轻量模型估计重要位置，再运行真正的 MLA
+attention。</p>
+<figure>
+<img src="diagrams/dsa.svg"
+alt="DSA：轻量索引器先选历史，主注意力再精算" />
+<figcaption
+aria-hidden="true">DSA：轻量索引器先选历史，主注意力再精算</figcaption>
+</figure>
+<h2 id="section-2">二、Lightning Indexer
+怎样筛选历史？</h2>
+<p>给当前位置
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+与历史位置
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mo>≤</mo><mi>t</mi></mrow><annotation encoding="application/x-tex">s\le t</annotation></semantics></math>
+计算索引分数：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>I</mi><mrow><mi>t</mi><mo>,</mo><mi>s</mi></mrow></msub><mo>=</mo><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><msub><mi>H</mi><mi>I</mi></msub></munderover><msub><mi>w</mi><mrow><mi>t</mi><mo>,</mo><mi>j</mi></mrow></msub><mspace width="0.167em"></mspace><mrow><mi mathvariant="normal">R</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">L</mi><mi mathvariant="normal">U</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msubsup><mi>q</mi><mrow><mi>t</mi><mo>,</mo><mi>j</mi></mrow><mi>I</mi></msubsup><mo>⋅</mo><msubsup><mi>k</mi><mi>s</mi><mi>I</mi></msubsup><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">I_{t,s}=\sum_{j=1}^{H_I} w_{t,j}\,\mathrm{ReLU}(q^I_{t,j}\cdot k^I_s)</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>q</mi><mi>I</mi></msup><annotation encoding="application/x-tex">q^I</annotation></semantics></math>
+是轻量多头索引查询，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>k</mi><mi>I</mi></msup><annotation encoding="application/x-tex">k^I</annotation></semantics></math>
+是共享索引
+key，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>w</mi><annotation encoding="application/x-tex">w</annotation></semantics></math>
+是当前 query
+对各索引头的权重。索引器用低维表示和较少头数，工程中可低精度执行。注意这并不是主注意力的精确
+softmax 权重，只是训练得到的选择依据。</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>𝒮</mi><mi>t</mi></msub><mo>=</mo><msub><mo>TopK</mo><mrow><mi>s</mi><mo>≤</mo><mi>t</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>I</mi><mrow><mi>t</mi><mo>,</mo><mi>s</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\mathcal S_t=\operatorname{TopK}_{s\le t}(I_{t,s})</annotation></semantics></math></p>
+<p>例如历史位置 1–8 索引分数为
+0.2、2.1、0.3、4.0、0.9、3.5、0.1、1.5，若 K=3，选择位置
+4、6、2。它们并不连续，并且不同 query 可选择不同位置。</p>
+<h2 id="section-3">三、主 Attention 后续做什么？</h2>
+<p>selected 是历史位置的索引，不是 embedding 本身。读取对应的 MLA latent
+和位置分量，对这组历史做真正的 attention：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>o</mi><mi>t</mi></msub><mo>=</mo><mrow><mi mathvariant="normal">A</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">n</mi></mrow><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>q</mi><mi>t</mi></msub><mo>,</mo><mo stretchy="false" form="prefix">{</mo><mi>K</mi><msub><mi>V</mi><mi>s</mi></msub><mo>:</mo><mi>s</mi><mo>∈</mo><msub><mi>𝒮</mi><mi>t</mi></msub><mo stretchy="false" form="postfix">}</mo><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">o_t=\mathrm{Attention}(q_t,\{KV_s:s\in\mathcal S_t\})</annotation></semantics></math></p>
+<p>训练和推理都要遵守因果约束。V3.2 在适合稀疏 kernel 的 MLA MQA
+表示下，让一次 KV 读取可服务多个主 query heads。</p>
+<h3 id="为什么不直接删除没选中的-kv">为什么不直接删除没选中的 KV？</h3>
+<p>因为当前 query 没选某个位置，并不代表下一个 query
+不会需要它：例如用户问“昨天讨论的数字是多少”。因此全局历史 latent 和
+index key 通常仍要保留。DSA
+的主要收益是<strong>每次主注意力少读、少算，而非永久将缓存缩到 K 个
+token</strong>。</p>
+<h2 id="section-4">四、复杂度到底降了多少？</h2>
+<p>使用
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>
+表示序列长度、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math>
+表示选取位置数。忽略固定的头数、维度、归一化成本：</p>
+<div class="article-table"><table>
+<thead>
+<tr class="header">
+<th>路径</th>
+<th>Prefill 配对</th>
+<th>Decode 每步</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Dense 核心注意力</td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>L</mi><mn>2</mn></msup><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(L^2)</annotation></semantics></math></td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(L)</annotation></semantics></math></td>
+</tr>
+<tr class="even">
+<td>DSA 核心注意力</td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mi>k</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(Lk)</annotation></semantics></math></td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>k</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(k)</annotation></semantics></math></td>
+</tr>
+<tr class="odd">
+<td>朴素全域 indexer 打分</td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>L</mi><mn>2</mn></msup><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(L^2)</annotation></semantics></math></td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>L</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(L)</annotation></semantics></math></td>
+</tr>
+</tbody>
+</table></div>
+<p>当
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi><mo>=</mo><mn>131072</mn><mo>,</mo><mi>k</mi><mo>=</mo><mn>2048</mn></mrow><annotation encoding="application/x-tex">L=131072,k=2048</annotation></semantics></math>，成熟历史上的单
+query 核心访问数减少约 64 倍。但 indexer 仍需要扫描历史，另有
+Top-K、gather 与内存布局开销，不等于端到端快 64 倍。实现中切块、低精度
+indexer 与稀疏内核性能非常重要。</p>
+<h2 id="section-5">五、如何训练 Indexer？</h2>
+<p>V3.2 技术报告描述了先在 dense attention 下训练轻量
+indexer，使它学习主 attention
+的分布；然后使用稀疏选择继续训练模型。可将这理解为先学会“快速找重点”，再让主网络适应从筛选后的信息提取答案。具体损失与实现见原报告
+§2.1。</p>
+<h2 id="section-6">六、DSA 和 SWA / CSA / CSA2
+有何区别？</h2>
+<p>SWA 只看固定的最近窗口，不需要模型预测位置；DSA
+可从整段历史选信息，因此具有非局部能力。CSA
+先减少历史条目数量再稀疏选择，相比 DSA 同时节约持久缓存。CSA2
+进一步共享跨层 KV 与 Top-K，还可对后续索引层限制候选池。</p>
+<p><strong>记忆点：</strong> DSA 是“两阶段检索 +
+精确主注意力”，在模型内部学习选择，最容易混淆的是主注意力复杂度与索引器复杂度。</p>
+<h2 id="section-7">原始资料</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2512.02556">DeepSeek-V3.2: Pushing
+the Frontier of Open Large Language Models，§2.1</a></li>
+<li><a
+href="https://nvidia.github.io/TensorRT-LLM/latest/features/sparse-attention.html">NVIDIA
+TensorRT-LLM Sparse Attention</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="mla.html"><small>上一篇</small>MLA · 多头潜在注意力</a><a href="swa.html"><small>下一篇</small>SWA · 滑动窗口注意力</a></nav><footer>技术手册 · 2026-12-30 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>
