@@ -1,0 +1,580 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BrowSA · 网页智能体语义稀疏注意力 详解 | 大模型优化技术速查</title><link rel="icon" type="image/svg+xml" href="favicon.svg"><link rel="stylesheet" href="detail.css"></head><body id="top"><div class="detail-layout"><aside><a class="sidebrand" href="index.html">LLM / 技术速查</a><div class="sidebarhead">本页目录</div><nav aria-label="本页章节"><a href="#section-1">一、问题：网页
+Agent 既要找准内容，又要让 GPU 少读数据</a><a href="#section-2">二、结构化分块：先切出有语义的逻辑单元</a><a href="#section-3">三、怎样给不等长的块打分？</a><a href="#section-4">四、为什么还需要重新排列 KV
+Cache？</a><a href="#section-5">五、Decode
+时完整计算流程是什么？</a><a href="#section-6">六、节约的是什么，还有哪些开销？</a><a href="#section-7">七、实测表现与适用边界</a><a href="#section-8">八、与其它稀疏和缓存技术的区别</a><a href="#section-9">原始资料</a></nav><div class="sidebarhead">其它词条</div><nav aria-label="技术词条"><a class="" href="mha.html">MHA</a><a class="" href="mqa.html">MQA</a><a class="" href="gqa.html">GQA</a><a class="" href="mla.html">MLA</a><a class="" href="dsa.html">DSA</a><a class="" href="msa.html">MSA</a><a class="" href="msa2.html">MSA2</a><a class="currentlink" href="browsa.html">BrowSA</a><a class="" href="swa.html">SWA</a><a class="" href="csa.html">CSA / HCA</a><a class="" href="csa2.html">CSA2</a><a class="" href="lastkv.html">LastKV</a><a class="" href="ced.html">CED</a><a class="" href="moe.html">MoE</a><a class="" href="flash.html">FlashAttention</a><a class="" href="paged.html">PagedAttention</a><a class="" href="prefix.html">Prefix Cache</a><a class="" href="mflashkv.html">MFlashKV</a><a class="" href="quant.html">Quantization</a><a class="" href="spec.html">Speculative Decoding</a><a class="" href="dflash.html">DFlash / DFlash 2</a><a class="" href="gguflash.html">GGUFlash</a><a class="" href="pd.html">P/D Disaggregation</a><a class="" href="parallel.html">DP / TP / PP / EP / CP</a></nav></aside><main class="article-shell"><p class="bread"><a href="index.html#catalog">技术速查手册</a> / 注意力 / BrowSA</p><header class="article-hero"><div class="eyebrow">注意力 · 图文详解</div><h1>BrowSA：网页智能体语义稀疏注意力</h1><p class="alias">Semantic Aware Sparse Attention for Web Agents with KV Cache Packing</p><p>阅读路径：问题背景 · 工作原理 · 公式与实例 · 性能取舍 · 原始资料</p></header><div class="mobiletoc"><details><summary>本页目录（9 节）</summary><nav><a href="#section-1">一、问题：网页
+Agent 既要找准内容，又要让 GPU 少读数据</a><a href="#section-2">二、结构化分块：先切出有语义的逻辑单元</a><a href="#section-3">三、怎样给不等长的块打分？</a><a href="#section-4">四、为什么还需要重新排列 KV
+Cache？</a><a href="#section-5">五、Decode
+时完整计算流程是什么？</a><a href="#section-6">六、节约的是什么，还有哪些开销？</a><a href="#section-7">七、实测表现与适用边界</a><a href="#section-8">八、与其它稀疏和缓存技术的区别</a><a href="#section-9">原始资料</a></nav></details></div><article class="article-body"><h2 id="section-1">一、问题：网页
+Agent 既要找准内容，又要让 GPU 少读数据</h2>
+<p>BrowSA（Semantic Aware Sparse Attention for Web Agents with KV cache
+packing，面向网页智能体的语义感知稀疏注意力与键值缓存重排）是 2026 年 12
+月 30
+日提交的推理优化论文。它不新增需要训练的索引网络，而是利用输入本来就具有的结构和模型已有的
+Key，动态筛选 Decode（解码）所需的历史，并把相关内容物理放得更近。</p>
+<p>浏览器 Agent 的输入不仅有用户问题，还有系统说明、操作历史和
+DOM（Document Object
+Model，文档对象模型）的文本序列化结果。网页一个控件可能由元素
+ID、类型、标签、属性及子节点组成。Agent
+寻找“提交”按钮时，当前解码不需要读取整个网页的每个菜单、介绍和广告，但必须保留目标控件的关键信息。</p>
+<p>传统固定长度稀疏块可能把同一个控件切成两半；任意 token
+级筛选虽然更精细，却可能读到分散的 GPU（Graphics Processing
+Unit，图形处理器）显存页。BrowSA
+同时处理两个问题：<strong>逻辑选择按语义，物理读取按页；让两者尽可能匹配。</strong></p>
+<figure>
+<img src="diagrams/browsa-chunks.svg"
+alt="BrowSA：语义边界与固定长度切分的区别" />
+<figcaption
+aria-hidden="true">BrowSA：语义边界与固定长度切分的区别</figcaption>
+</figure>
+<h2 id="section-2">二、结构化分块：先切出有语义的逻辑单元</h2>
+<p>Prefill（预填充）之前，解析已经序列化的输入：利用消息边界、元素标识、缩进与段落构建层次树，并识别实际网页的
+DOM 区域，避免把系统说明中的 HTML
+示例误认作可操作网页。遍历树时，若子树不超过长度上限就形成一个块；否则向下切分，过小的同父相邻块可以合并，单个太长的叶子也能继续拆开。父节点开头或结尾的
+token 附到首末子块，不丢失原文。</p>
+<p>这里沿用 Token 表示分词后的序列元素。设输入有
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>T</mi><annotation encoding="application/x-tex">T</annotation></semantics></math>
+个 token，分成
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+个非空、互不重叠、连续的 token 块
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>C</mi><mn>1</mn></msub><mo>,</mo><mi>…</mi><mo>,</mo><msub><mi>C</mi><mi>N</mi></msub></mrow><annotation encoding="application/x-tex">C_1,\ldots,C_N</annotation></semantics></math>。块长
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>L</mi><mi>j</mi></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">|</mo><msub><mi>C</mi><mi>j</mi></msub><mo stretchy="true" form="postfix">|</mo></mrow></mrow><annotation encoding="application/x-tex">L_j=|C_j|</annotation></semantics></math>（<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>j</mi><annotation encoding="application/x-tex">j</annotation></semantics></math>
+是块编号，竖线表示元素个数），长度并不固定：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover><msub><mi>L</mi><mi>j</mi></msub><mo>=</mo><mi>T</mi></mrow><annotation encoding="application/x-tex">\sum_{j=1}^{N}L_j=T</annotation></semantics></math></p>
+<p>所有逻辑 token
+保留原编号。此时只获得边界，尚没有删减或计算注意力。Prefill
+正常完成后，才得到各层 Key 和 Value 并构建稀疏索引和物理布局。</p>
+<p>例如网页上的“名称输入框”包含 6 个 token，“确认按钮”4 个，“长说明”6
+个，“帮助”4 个，“确认提示”4 个。若固定切成每页 8 个
+token，确认按钮可能跨页；按语义切则整颗按钮作为一个选择单元。这个简化示例的长度与真实分词无关。</p>
+<h2 id="section-3">三、怎样给不等长的块打分？</h2>
+<h3 id="先定义形状一层一个生成位置">先定义形状：一层、一个生成位置</h3>
+<p>以下采用列向量约定，省略 batch（批量请求）维度，令
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>ℓ</mo><annotation encoding="application/x-tex">\ell</annotation></semantics></math>
+为模型层编号、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>h</mi><annotation encoding="application/x-tex">h</annotation></semantics></math>
+为 KV head（Key/Value
+头）编号、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>a</mi><annotation encoding="application/x-tex">a</annotation></semantics></math>
+为 Query
+head（查询头）编号、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math>
+为逻辑 token
+位置、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>r</mi><annotation encoding="application/x-tex">r</annotation></semantics></math>
+为向量分量。<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>d</mi><annotation encoding="application/x-tex">d</annotation></semantics></math>
+是单头 Key、Query 的维度；例中 Value 同为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>d</mi><annotation encoding="application/x-tex">d</annotation></semantics></math>
+维。</p>
+<div class="article-table"><table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>符号</th>
+<th>含义与维度</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>Q</mi></msub><mo>,</mo><msub><mi>H</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub></mrow><annotation encoding="application/x-tex">H_Q,H_{KV}</annotation></semantics></math></td>
+<td>Query 头数、KV 头数</td>
+</tr>
+<tr class="even">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>q</mi><mi>a</mi></msub><annotation encoding="application/x-tex">q_a</annotation></semantics></math></td>
+<td>当前生成位置的第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>a</mi><annotation encoding="application/x-tex">a</annotation></semantics></math>
+个
+Query，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>d</mi><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">d\times1</annotation></semantics></math></td>
+</tr>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>k</mi><mrow><mi>i</mi><mo>,</mo><mi>h</mi></mrow></msub><mo>,</mo><msub><mi>v</mi><mrow><mi>i</mi><mo>,</mo><mi>h</mi></mrow></msub></mrow><annotation encoding="application/x-tex">k_{i,h},v_{i,h}</annotation></semantics></math></td>
+<td>第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math>
+个位置的第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>h</mi><annotation encoding="application/x-tex">h</annotation></semantics></math>
+个缓存 Key、Value，各
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>d</mi><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">d\times1</annotation></semantics></math></td>
+</tr>
+<tr class="even">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi><mo>,</mo><mi>V</mi></mrow><annotation encoding="application/x-tex">K,V</annotation></semantics></math></td>
+<td>一层的历史缓存，逻辑形状
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>T</mi><mo>×</mo><msub><mi>H</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub><mo>×</mo><mi>d</mi></mrow><annotation encoding="application/x-tex">T\times H_{KV}\times d</annotation></semantics></math></td>
+</tr>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>𝒢</mi><mi>h</mi></msub><annotation encoding="application/x-tex">\mathcal G_h</annotation></semantics></math></td>
+<td>共享第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>h</mi><annotation encoding="application/x-tex">h</annotation></semantics></math>
+组 KV 的 Query 头编号集合</td>
+</tr>
+<tr class="even">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mi>q</mi><mo accent="true">‾</mo></mover><mi>h</mi></msub><annotation encoding="application/x-tex">\bar q_h</annotation></semantics></math></td>
+<td>这些 Query
+的均值，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>d</mi><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">d\times1</annotation></semantics></math></td>
+</tr>
+<tr class="odd">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>M</mi><mrow><mi>j</mi><mo>,</mo><mi>h</mi></mrow></msub><mo>,</mo><msub><mi>m</mi><mrow><mi>j</mi><mo>,</mo><mi>h</mi></mrow></msub></mrow><annotation encoding="application/x-tex">M_{j,h},m_{j,h}</annotation></semantics></math></td>
+<td>第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>j</mi><annotation encoding="application/x-tex">j</annotation></semantics></math>
+块内逐维 Key 最大值、最小值，各
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>d</mi><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">d\times1</annotation></semantics></math></td>
+</tr>
+<tr class="even">
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mo>,</mo><mi>α</mi></mrow><annotation encoding="application/x-tex">A,\alpha</annotation></semantics></math></td>
+<td>校准参考长度（token 数）与校准指数，标量</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="gqa.html">GQA</a>（Grouped-Query
+Attention，分组查询注意力）让多个 Query 头共享一组 KV。BrowSA 取同一组
+Query 的均值用于选择，而不是分别给每个 Query 头打分：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>q</mi><mo accent="true">‾</mo></mover><mi>h</mi></msub><mo>=</mo><mfrac><mn>1</mn><mrow><mo stretchy="true" form="prefix">|</mo><msub><mi>𝒢</mi><mi>h</mi></msub><mo stretchy="true" form="postfix">|</mo></mrow></mfrac><munder><mo>∑</mo><mrow><mi>a</mi><mo>∈</mo><msub><mi>𝒢</mi><mi>h</mi></msub></mrow></munder><msub><mi>q</mi><mi>a</mi></msub></mrow><annotation encoding="application/x-tex">\bar q_h=\frac{1}{|\mathcal G_h|}\sum_{a\in\mathcal G_h}q_a</annotation></semantics></math></p>
+<p>若
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>Q</mi></msub><mo>=</mo><mn>32</mn><mo>,</mo><msub><mi>H</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub><mo>=</mo><mn>8</mn><mo>,</mo><mi>d</mi><mo>=</mo><mn>128</mn></mrow><annotation encoding="application/x-tex">H_Q=32,H_{KV}=8,d=128</annotation></semantics></math>，每组
+4 个 Query；从 32 个
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>128</mn><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">128\times1</annotation></semantics></math>
+向量汇总出 8 个同维向量。从对每块每 Query 头评分的
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>N</mi><msub><mi>H</mi><mi>Q</mi></msub><mi>d</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(NH_Qd)</annotation></semantics></math>
+变为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>N</mi><msub><mi>H</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub><mi>d</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(NH_{KV}d)</annotation></semantics></math>，这个例子评分头数减少四倍。主注意力仍使用原来
+32 个 Query，不能把这个降幅算作整个注意力提速四倍。</p>
+<h3
+id="为什么单纯取每维极值会偏向长块">为什么单纯取每维极值会偏向长块？</h3>
+<p>本节固定层和 KV 头，省略
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>ℓ</mo><mo>,</mo><mi>h</mi></mrow><annotation encoding="application/x-tex">\ell,h</annotation></semantics></math>，写
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>=</mo><msub><mover><mi>q</mi><mo accent="true">‾</mo></mover><mi>h</mi></msub></mrow><annotation encoding="application/x-tex">q=\bar q_h</annotation></semantics></math>（不改变它是池化
+Query 的含义）。每块在 Prefill 后统计：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>M</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub><mo>=</mo><munder><mo>max</mo><mrow><mi>i</mi><mo>∈</mo><msub><mi>C</mi><mi>j</mi></msub></mrow></munder><msub><mi>k</mi><mrow><mi>i</mi><mo>,</mo><mi>r</mi></mrow></msub><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>m</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub><mo>=</mo><munder><mo>min</mo><mrow><mi>i</mi><mo>∈</mo><msub><mi>C</mi><mi>j</mi></msub></mrow></munder><msub><mi>k</mi><mrow><mi>i</mi><mo>,</mo><mi>r</mi></mrow></msub></mrow><annotation encoding="application/x-tex">M_{j,r}=\max_{i\in C_j}k_{i,r},\qquad m_{j,r}=\min_{i\in C_j}k_{i,r}</annotation></semantics></math></p>
+<p>结果是一个包住块内全部 Key 的逐维范围。Quest（Query-Aware
+Sparsity，查询感知稀疏注意力）利用这个范围估计点积上限。对于一个坐标，若
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>q</mi><mi>r</mi></msub><annotation encoding="application/x-tex">q_r</annotation></semantics></math>
+为正，则乘最大值更大；若为负则乘最小值更大。因此每块的上界可写成（暂省略注意力共用的
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><msqrt><mi>d</mi></msqrt></mrow><annotation encoding="application/x-tex">1/\sqrt d</annotation></semantics></math>
+缩放）：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>U</mi><mi>j</mi></msub><mo>=</mo><munderover><mo>∑</mo><mrow><mi>r</mi><mo>=</mo><mn>1</mn></mrow><mi>d</mi></munderover><mo>max</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>q</mi><mi>r</mi></msub><msub><mi>M</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub><mo>,</mo><msub><mi>q</mi><mi>r</mi></msub><msub><mi>m</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">U_j=\sum_{r=1}^{d}\max(q_rM_{j,r},q_rm_{j,r})</annotation></semantics></math></p>
+<p>任何块内真实 Key 都满足
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>q</mi><mi>T</mi></msup><msub><mi>k</mi><mi>i</mi></msub><mo>≤</mo><msub><mi>U</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">q^Tk_i\le U_j</annotation></semantics></math>；但各维极值未必来自同一
+token。例如两个 Key 为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>2</mn><mo>,</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup><mo>,</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>2</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup></mrow><annotation encoding="application/x-tex">(2,1)^T,(1,2)^T</annotation></semantics></math>，Query
+为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup><annotation encoding="application/x-tex">(1,1)^T</annotation></semantics></math>，两个真实点积都是
+3，却会从不同 Key 取出两个最大值 2，拼成不存在的角点
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>2</mn><mo>,</mo><mn>2</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup><annotation encoding="application/x-tex">(2,2)^T</annotation></semantics></math>，得到上界
+4。长块通常更容易出现这种组合，直接排序可能偏爱较长块。</p>
+<p>设
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>b</mi><mi>j</mi></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>M</mi><mi>j</mi></msub><mo>+</mo><msub><mi>m</mi><mi>j</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mn>2</mn></mrow><annotation encoding="application/x-tex">b_j=(M_j+m_j)/2</annotation></semantics></math>
+为包围盒中点向量（不是所有 Key
+的平均值），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>z</mi><mi>j</mi></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>M</mi><mi>j</mi></msub><mo>−</mo><msub><mi>m</mi><mi>j</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mi>/</mi><mn>2</mn></mrow><annotation encoding="application/x-tex">z_j=(M_j-m_j)/2</annotation></semantics></math>
+为逐维半宽向量，二者均为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>d</mi><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">d\times1</annotation></semantics></math>；两端点是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>b</mi><mi>j</mi></msub><mo>+</mo><msub><mi>z</mi><mi>j</mi></msub><mo>,</mo><msub><mi>b</mi><mi>j</mi></msub><mo>−</mo><msub><mi>z</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">b_j+z_j,b_j-z_j</annotation></semantics></math>。利用
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>max</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>x</mi><mo>+</mo><mi>y</mi><mo>,</mo><mi>x</mi><mo>−</mo><mi>y</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mi>x</mi><mo>+</mo><mrow><mo stretchy="true" form="prefix">|</mo><mi>y</mi><mo stretchy="true" form="postfix">|</mo></mrow></mrow><annotation encoding="application/x-tex">\max(x+y,x-y)=x+|y|</annotation></semantics></math>，逐维代入：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>max</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>q</mi><mi>r</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>b</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub><mo>+</mo><msub><mi>z</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><msub><mi>q</mi><mi>r</mi></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>b</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub><mo>−</mo><msub><mi>z</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><msub><mi>q</mi><mi>r</mi></msub><msub><mi>b</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub><mo>+</mo><mrow><mo stretchy="true" form="prefix">|</mo><msub><mi>q</mi><mi>r</mi></msub><mo stretchy="true" form="postfix">|</mo></mrow><msub><mi>z</mi><mrow><mi>j</mi><mo>,</mo><mi>r</mi></mrow></msub></mrow><annotation encoding="application/x-tex">\max(q_r(b_{j,r}+z_{j,r}),q_r(b_{j,r}-z_{j,r}))=q_rb_{j,r}+|q_r|z_{j,r}</annotation></semantics></math></p>
+<p>对坐标求和，得到两个标量：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>c</mi><mi>j</mi></msub><mo>=</mo><msup><mi>q</mi><mi>T</mi></msup><msub><mi>b</mi><mi>j</mi></msub><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>w</mi><mi>j</mi></msub><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">|</mo><mi>q</mi><mo stretchy="true" form="postfix">|</mo></mrow><mi>T</mi></msup><msub><mi>z</mi><mi>j</mi></msub><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>U</mi><mi>j</mi></msub><mo>=</mo><msub><mi>c</mi><mi>j</mi></msub><mo>+</mo><msub><mi>w</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">c_j=q^Tb_j,\qquad w_j=|q|^Tz_j,\qquad U_j=c_j+w_j</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">|</mo><mi>q</mi><mo stretchy="true" form="postfix">|</mo></mrow><annotation encoding="application/x-tex">|q|</annotation></semantics></math>
+是逐元素绝对值，不是向量范数；<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mi>j</mi></msub><annotation encoding="application/x-tex">c_j</annotation></semantics></math>
+是带符号的中心相关性，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>w</mi><mi>j</mi></msub><mo>≥</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">w_j\ge0</annotation></semantics></math>
+是宽度项。这正是 BrowSA 选择仅校准宽度的理由。</p>
+<h3 id="长度校准后的分数">长度校准后的分数</h3>
+<p>BrowSA 不直接使用上界，而是给宽度乘长度修正系数：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>s</mi><mi>j</mi></msub><mo>=</mo><msub><mi>c</mi><mi>j</mi></msub><mo>+</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mfrac><mi>A</mi><msub><mi>L</mi><mi>j</mi></msub></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><mi>α</mi></msup><msub><mi>w</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">s_j=c_j+\left(\frac{A}{L_j}\right)^\alpha w_j</annotation></semantics></math></p>
+<p><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mo>&gt;</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">A&gt;0</annotation></semantics></math>
+是参考块长，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mo>≥</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\alpha\ge0</annotation></semantics></math>
+控制修正强度。若
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>L</mi><mi>j</mi></msub><mo>&gt;</mo><mi>A</mi></mrow><annotation encoding="application/x-tex">L_j&gt;A</annotation></semantics></math>
+且
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mo>&gt;</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\alpha&gt;0</annotation></semantics></math>，宽度会缩小；短块可能放大。保留
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mi>j</mi></msub><annotation encoding="application/x-tex">c_j</annotation></semantics></math>
+不动，是因为将整个上界一起缩放会把负中心拉近零，反而可能奖励与 Query
+方向相反的块。校准后不是严格上界，也不等于真实 Softmax
+概率。论文服务配置使用
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mo>=</mo><mn>32</mn><mo>,</mo><mi>α</mi><mo>=</mo><mn>0.25</mn></mrow><annotation encoding="application/x-tex">A=32,\alpha=0.25</annotation></semantics></math>（附录
+A.4）；评分诊断另用不同拟合配置，不能混为一谈。</p>
+<p>手算示例：令
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup></mrow><annotation encoding="application/x-tex">q=(1,1)^T</annotation></semantics></math>，为了便于计算，取示意参数
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mo>=</mo><mn>2</mn><mo>,</mo><mi>α</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">A=2,\alpha=1</annotation></semantics></math>。两个块如下（第二块有
+8 个 Key，重复出现
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>3</mn><mo>,</mo><mi>−</mi><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup><mo>,</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mi>−</mi><mn>1</mn><mo>,</mo><mn>3</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup></mrow><annotation encoding="application/x-tex">(3,-1)^T,(-1,3)^T</annotation></semantics></math>）：</p>
+<div class="article-table"><table>
+<colgroup>
+<col style="width: 11%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>块</th>
+<th style="text-align: right;">长度</th>
+<th style="text-align: right;">真实最大点积</th>
+<th style="text-align: right;">中心项
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>c</mi><annotation encoding="application/x-tex">c</annotation></semantics></math></th>
+<th style="text-align: right;">宽度
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>w</mi><annotation encoding="application/x-tex">w</annotation></semantics></math></th>
+<th style="text-align: right;">上界
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>U</mi><annotation encoding="application/x-tex">U</annotation></semantics></math></th>
+<th style="text-align: right;">校准后
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>s</mi><annotation encoding="application/x-tex">s</annotation></semantics></math></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>A：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mn>2</mn><mo>,</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>2</mn><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">(2,1),(1,2)</annotation></semantics></math></td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">4</td>
+</tr>
+<tr class="even">
+<td>B：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">(</mo><mn>3</mn><mo>,</mo><mi>−</mi><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mrow><mo stretchy="true" form="prefix">(</mo><mi>−</mi><mn>1</mn><mo>,</mo><mn>3</mn><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">(3,-1),(-1,3)</annotation></semantics></math>
+重复</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">3</td>
+</tr>
+</tbody>
+</table></div>
+<p>按原始上界会先选 B；仅校准宽度后 A
+排名前面。这个例子展示排序怎样改变，不表示校准总能找出真正最高点积。</p>
+<figure>
+<img src="diagrams/browsa-score.svg"
+alt="把极值上界拆成中心和宽度，再修正宽度" />
+<figcaption
+aria-hidden="true">把极值上界拆成中心和宽度，再修正宽度</figcaption>
+</figure>
+<h2 id="section-4">四、为什么还需要重新排列 KV
+Cache？</h2>
+<p>GPU 高带宽内存（HBM，High Bandwidth Memory）上的 KV 缓存常用 <a
+href="paged.html">PagedAttention</a> 的页来组织：每页有
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>P</mi><annotation encoding="application/x-tex">P</annotation></semantics></math>
+个 token 槽位。即使逻辑上选中了很少的
+token，如果这些位置在物理上散落很多页，内核仍要访问许多页及其中不相关的邻居。为了减少这种额外读取，BrowSA
+在 Prefill 后、生成开始前重排每层每个 KV 头的缓存。</p>
+<p>怎样在不知道未来 Query
+的前提下判断两个块“可能一起被选”？将长度修正吸收到半宽：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>u</mi><mi>j</mi></msub><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mfrac><mi>A</mi><msub><mi>L</mi><mi>j</mi></msub></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><mi>α</mi></msup><msub><mi>z</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">u_j=\left(\frac A{L_j}\right)^\alpha z_j</annotation></semantics></math></p>
+<p>则分数可写成
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>q</mi><mo>,</mo><msub><mi>C</mi><mi>j</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><msup><mi>q</mi><mi>T</mi></msup><msub><mi>b</mi><mi>j</mi></msub><mo>+</mo><msup><mrow><mo stretchy="true" form="prefix">|</mo><mi>q</mi><mo stretchy="true" form="postfix">|</mo></mrow><mi>T</mi></msup><msub><mi>u</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">S(q,C_j)=q^Tb_j+|q|^Tu_j</annotation></semantics></math>。两个块
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>C</mi><mi>a</mi></msub><mo>,</mo><msub><mi>C</mi><mi>b</mi></msub></mrow><annotation encoding="application/x-tex">C_a,C_b</annotation></semantics></math>（这里
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>a</mi><mo>,</mo><mi>b</mi></mrow><annotation encoding="application/x-tex">a,b</annotation></semantics></math>
+是块编号，而非 Query 头）的差由
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi><mo>=</mo><msub><mi>b</mi><mi>a</mi></msub><mo>−</mo><msub><mi>b</mi><mi>b</mi></msub></mrow><annotation encoding="application/x-tex">x=b_a-b_b</annotation></semantics></math>、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>y</mi><mo>=</mo><msub><mi>u</mi><mi>a</mi></msub><mo>−</mo><msub><mi>u</mi><mi>b</mi></msub></mrow><annotation encoding="application/x-tex">y=u_a-u_b</annotation></semantics></math>
+表示，两者都是
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>d</mi><mo>×</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">d\times1</annotation></semantics></math>：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>q</mi><mo>,</mo><msub><mi>C</mi><mi>a</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>−</mo><mi>S</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>q</mi><mo>,</mo><msub><mi>C</mi><mi>b</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><msup><mi>q</mi><mi>T</mi></msup><mi>x</mi><mo>+</mo><msup><mrow><mo stretchy="true" form="prefix">|</mo><mi>q</mi><mo stretchy="true" form="postfix">|</mo></mrow><mi>T</mi></msup><mi>y</mi></mrow><annotation encoding="application/x-tex">S(q,C_a)-S(q,C_b)=q^Tx+|q|^Ty</annotation></semantics></math></p>
+<p>论文定义单位范数 Query
+下分数差的最坏值，作为两个块的距离。<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="postfix">∥</mo><mo>⋅</mo><msub><mo stretchy="false" form="postfix">∥</mo><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">\|\cdot\|_2</annotation></semantics></math>
+表示欧氏范数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mrow><mo stretchy="true" form="prefix">[</mo><mi>v</mi><mo stretchy="true" form="postfix">]</mo></mrow><mo>+</mo></msub><annotation encoding="application/x-tex">[v]_+</annotation></semantics></math>
+表示逐维截断负数为零：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>D</mi><mrow><mi mathvariant="normal">w</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>C</mi><mi>a</mi></msub><mo>,</mo><msub><mi>C</mi><mi>b</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mo>max</mo><mrow><mo stretchy="true" form="prefix">{</mo><mo stretchy="false" form="postfix">∥</mo><msub><mrow><mo stretchy="true" form="prefix">[</mo><mrow><mo stretchy="true" form="prefix">|</mo><mi>x</mi><mo stretchy="true" form="postfix">|</mo></mrow><mo>+</mo><mi>y</mi><mo stretchy="true" form="postfix">]</mo></mrow><mo>+</mo></msub><msub><mo stretchy="false" form="postfix">∥</mo><mn>2</mn></msub><mo>,</mo><mo stretchy="false" form="postfix">∥</mo><msub><mrow><mo stretchy="true" form="prefix">[</mo><mrow><mo stretchy="true" form="prefix">|</mo><mi>x</mi><mo stretchy="true" form="postfix">|</mo></mrow><mo>−</mo><mi>y</mi><mo stretchy="true" form="postfix">]</mo></mrow><mo>+</mo></msub><msub><mo stretchy="false" form="postfix">∥</mo><mn>2</mn></msub><mo stretchy="true" form="postfix">}</mo></mrow></mrow><annotation encoding="application/x-tex">D_{\mathrm{worst}}(C_a,C_b)=\max\left\{\|[|x|+y]_+\|_2,\|[|x|-y]_+\|_2\right\}</annotation></semantics></math></p>
+<p>推导直觉：固定 Query 每个坐标的绝对值
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mi>r</mi></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">|</mo><msub><mi>q</mi><mi>r</mi></msub><mo stretchy="true" form="postfix">|</mo></mrow></mrow><annotation encoding="application/x-tex">p_r=|q_r|</annotation></semantics></math>（<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mi>r</mi></msub><mo>≥</mo><mn>0</mn><mo>,</mo><msub><mo>∑</mo><mi>r</mi></msub><msubsup><mi>p</mi><mi>r</mi><mn>2</mn></msubsup><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">p_r\ge 0,\sum_r p_r^2=1</annotation></semantics></math>），选其符号使
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>q</mi><mi>T</mi></msup><mi>x</mi></mrow><annotation encoding="application/x-tex">q^Tx</annotation></semantics></math>
+尽量大，正向差就变成
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>p</mi><mi>T</mi></msup><mrow><mo stretchy="true" form="prefix">(</mo><mrow><mo stretchy="true" form="prefix">|</mo><mi>x</mi><mo stretchy="true" form="postfix">|</mo></mrow><mo>+</mo><mi>y</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">p^T(|x|+y)</annotation></semantics></math>；反向最大差类似得到
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>p</mi><mi>T</mi></msup><mrow><mo stretchy="true" form="prefix">(</mo><mrow><mo stretchy="true" form="prefix">|</mo><mi>x</mi><mo stretchy="true" form="postfix">|</mo></mrow><mo>−</mo><mi>y</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">p^T(|x|-y)</annotation></semantics></math>。当相应向量有正分量时，取
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math>
+沿其正部分，利用柯西–施瓦茨不等式得到正部分的范数；若某一方向全非正，其上界为零，不影响两个方向取最大值。于是上述式子恰是</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><munder><mo>sup</mo><mrow><mi>q</mi><mo>≠</mo><mn>0</mn></mrow></munder><mfrac><mrow><mo stretchy="true" form="prefix">|</mo><mi>S</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>q</mi><mo>,</mo><msub><mi>C</mi><mi>a</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>−</mo><mi>S</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>q</mi><mo>,</mo><msub><mi>C</mi><mi>b</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo stretchy="true" form="postfix">|</mo></mrow><mrow><mo stretchy="false" form="postfix">∥</mo><mi>q</mi><msub><mo stretchy="false" form="postfix">∥</mo><mn>2</mn></msub></mrow></mfrac></mrow><annotation encoding="application/x-tex">\sup_{q\ne0}\frac{|S(q,C_a)-S(q,C_b)|}{\|q\|_2}</annotation></semantics></math></p>
+<p>其中
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>sup</mo><annotation encoding="application/x-tex">\sup</annotation></semantics></math>
+表示所有非零 Query 可能取到的最大比值（上确界）。因此它衡量不同 Query
+方向下两块分数可能差多远，既不需要预测下一个
+Query，也不保证两块都会被选。</p>
+<p>小算例：若
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>b</mi><mi>a</mi></msub><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>0</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup><mo>,</mo><msub><mi>u</mi><mi>a</mi></msub><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup></mrow><annotation encoding="application/x-tex">b_a=(1,0)^T,u_a=(1,1)^T</annotation></semantics></math>，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>b</mi><mi>b</mi></msub><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>0</mn><mo>,</mo><mn>0</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup><mo>,</mo><msub><mi>u</mi><mi>b</mi></msub><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>0.5</mn><mo>,</mo><mn>1</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup></mrow><annotation encoding="application/x-tex">b_b=(0,0)^T,u_b=(0.5,1)^T</annotation></semantics></math>，则
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>0</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup><mo>,</mo><mi>y</mi><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>0.5</mn><mo>,</mo><mn>0</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup></mrow><annotation encoding="application/x-tex">x=(1,0)^T,y=(0.5,0)^T</annotation></semantics></math>，正、反两项范数分别为
+1.5、0.5，距离为 1.5。取
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>=</mo><msup><mrow><mo stretchy="true" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>0</mn><mo stretchy="true" form="postfix">)</mo></mrow><mi>T</mi></msup></mrow><annotation encoding="application/x-tex">q=(1,0)^T</annotation></semantics></math>
+时两个分数为 2 和 0.5，恰好达到差值 1.5。</p>
+<h3 id="聚类不依赖-query布局不在每个解码步重算">聚类不依赖
+Query，布局不在每个解码步重算</h3>
+<p>计算各可移动块两两距离后，使用 Average
+Linkage（平均链接凝聚层次聚类）：先每块一个组，每次合并平均跨组距离最小的两组，直至形成一棵树。两组
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>𝒰</mi><mo>,</mo><mi>𝒱</mi></mrow><annotation encoding="application/x-tex">\mathcal U,\mathcal V</annotation></semantics></math>
+的距离是</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Δ</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>𝒰</mi><mo>,</mo><mi>𝒱</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mfrac><mrow><munder><mo>∑</mo><mrow><msub><mi>C</mi><mi>a</mi></msub><mo>∈</mo><mi>𝒰</mi></mrow></munder><munder><mo>∑</mo><mrow><msub><mi>C</mi><mi>b</mi></msub><mo>∈</mo><mi>𝒱</mi></mrow></munder><msub><mi>D</mi><mrow><mi mathvariant="normal">w</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>C</mi><mi>a</mi></msub><mo>,</mo><msub><mi>C</mi><mi>b</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mrow><mrow><mo stretchy="true" form="prefix">|</mo><mi>𝒰</mi><mo stretchy="true" form="postfix">|</mo></mrow><mrow><mo stretchy="true" form="prefix">|</mo><mi>𝒱</mi><mo stretchy="true" form="postfix">|</mo></mrow></mrow></mfrac></mrow><annotation encoding="application/x-tex">\Delta(\mathcal U,\mathcal V)=\frac{\sum_{C_a\in\mathcal U}\sum_{C_b\in\mathcal V}D_{\mathrm{worst}}(C_a,C_b)}{|\mathcal U||\mathcal V|}</annotation></semantics></math></p>
+<p>这里分母统计块数，而非 token 数。合并后按照树叶顺序排列各块，块内部
+token 不重排；首尾保护块的物理位置保持固定，只重排中间部分。各层和 KV
+头独立构建排列；同一层同一头的 Key 与 Value 必须按完全一致的顺序移动。原
+token 位置、原位置编码（如 RoPE，Rotary Position
+Embedding，旋转位置编码）不改变。</p>
+<h3 id="一个页读取的算例">一个页读取的算例</h3>
+<p>继续使用 24 token、每页 8
+槽位的示意输入：A=6、B=4、C=6、D=4、E=4。假设 B、E 分数相似，某个 Query
+同时选中它们，暂不考虑保护位置。</p>
+<p>原物理顺序 A,B,C,D,E，此时 B 跨第 0、1 页，E 在第 2
+页，读三页。若重排成 B,E,A,C,D，B 和 E 正好在同一页，读一页即可。下次
+Query 可能选择其他块，收益并非固定。</p>
+<figure>
+<img src="diagrams/browsa-packing.svg"
+alt="同样选 B、E，物理读取 3 页变 1 页（示意）" />
+<figcaption aria-hidden="true">同样选 B、E，物理读取 3 页变 1
+页（示意）</figcaption>
+</figure>
+<p>设
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>o</mi><mi>j</mi></msub><annotation encoding="application/x-tex">o_j</annotation></semantics></math>
+为第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>j</mi><annotation encoding="application/x-tex">j</annotation></semantics></math>
+块重排后的起始槽位（从 0
+开始），<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>v</mi><annotation encoding="application/x-tex">v</annotation></semantics></math>
+是块内偏移，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0</mn><mo>≤</mo><mi>v</mi><mo>&lt;</mo><msub><mi>L</mi><mi>j</mi></msub></mrow><annotation encoding="application/x-tex">0\le v&lt;L_j</annotation></semantics></math>，则</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>page</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>C</mi><mi>j</mi></msub><mo>,</mo><mi>v</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>=</mo><mrow><mo stretchy="true" form="prefix">⌊</mo><mfrac><mrow><msub><mi>o</mi><mi>j</mi></msub><mo>+</mo><mi>v</mi></mrow><mi>P</mi></mfrac><mo stretchy="true" form="postfix">⌋</mo></mrow></mrow><annotation encoding="application/x-tex">\operatorname{page}(C_j,v)=\left\lfloor\frac{o_j+v}{P}\right\rfloor</annotation></semantics></math></p>
+<p>其中
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌊</mo><mi>⋅</mi><mo stretchy="false" form="postfix">⌋</mo></mrow><annotation encoding="application/x-tex">\lfloor\cdot\rfloor</annotation></semantics></math>
+表示向下取整。无论怎么重排，24 个 token 都保留，仍需
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌈</mo><mi>T</mi><mi>/</mi><mi>P</mi><mo stretchy="false" form="postfix">⌉</mo><mo>=</mo><mn>3</mn></mrow><annotation encoding="application/x-tex">\lceil T/P\rceil=3</annotation></semantics></math>
+个提示词缓存页，其中
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌈</mo><mi>⋅</mi><mo stretchy="false" form="postfix">⌉</mo></mrow><annotation encoding="application/x-tex">\lceil\cdot\rceil</annotation></semantics></math>
+是向上取整。减少的是某一步实际读取的页，不是缓存分配的页数。论文也不保证聚类能让所有块刚好对齐页边界。</p>
+<h2 id="section-5">五、Decode
+时完整计算流程是什么？</h2>
+<p>令
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>
+为当前解码步，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>G</mi><mi>t</mi></msub><annotation encoding="application/x-tex">G_t</annotation></semantics></math>
+为必须保留的逻辑位置集合（含保护前缀、近期位置和本次请求已经生成的
+token）。<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>𝒮</mi><mi>h</mi></msub><annotation encoding="application/x-tex">\mathcal S_h</annotation></semantics></math>
+是第
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>h</mi><annotation encoding="application/x-tex">h</annotation></semantics></math>
+个 KV 头排名后被预算接纳的语义块编号集合。对于每层
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>ℓ</mo><annotation encoding="application/x-tex">\ell</annotation></semantics></math>，定义逻辑
+token 到物理页号的映射
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>π</mi><mrow><mo>ℓ</mo><mo>,</mo><mi>h</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>i</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">\pi_{\ell,h}(i)</annotation></semantics></math>：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>𝒯</mi><mi>h</mi></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">(</mo><munder><mo>⋃</mo><mrow><mi>j</mi><mo>∈</mo><msub><mi>𝒮</mi><mi>h</mi></msub></mrow></munder><msub><mi>C</mi><mi>j</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>∪</mo><msub><mi>G</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">\mathcal T_h=\left(\bigcup_{j\in\mathcal S_h}C_j\right)\cup G_t</annotation></semantics></math></p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>𝒫</mi><mrow><mo>ℓ</mo><mo>,</mo><mi>h</mi></mrow></msub><mo>=</mo><mo stretchy="false" form="prefix">{</mo><msub><mi>π</mi><mrow><mo>ℓ</mo><mo>,</mo><mi>h</mi></mrow></msub><mrow><mo stretchy="true" form="prefix">(</mo><mi>i</mi><mo stretchy="true" form="postfix">)</mo></mrow><mo>:</mo><mi>i</mi><mo>∈</mo><msub><mi>𝒯</mi><mi>h</mi></msub><mo stretchy="false" form="postfix">}</mo></mrow><annotation encoding="application/x-tex">\mathcal P_{\ell,h}=\{\pi_{\ell,h}(i):i\in\mathcal T_h\}</annotation></semantics></math></p>
+<p>并集
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>∪</mi><annotation encoding="application/x-tex">\cup</annotation></semantics></math>
+会去重；两个被选块如果共享一个物理页，只读取一次。主实验采用页预算：优先计入必须保留的页，再按分数降序接纳能够放入剩余预算的块；必须保留的内容即使超预算也不删。默认保护逻辑序列起始及近期内容，生成后缀始终保留。注意：论文测
+packing 的单独消融使用固定 top-token
+比例，和主实验的固定页预算不是同一件事。</p>
+<p>每个 Query 头仍以自己的原始
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>q</mi><mi>a</mi></msub><annotation encoding="application/x-tex">q_a</annotation></semantics></math>
+对已获取的有效、因果可见缓存进行注意力。设
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>F</mi><mi>h</mi></msub><annotation encoding="application/x-tex">F_h</annotation></semantics></math>
+是该头对应 KV 组所读页中所有有效可见 token
+的集合，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>m</mi><mi>h</mi></msub><mo>=</mo><mrow><mo stretchy="true" form="prefix">|</mo><msub><mi>F</mi><mi>h</mi></msub><mo stretchy="true" form="postfix">|</mo></mrow></mrow><annotation encoding="application/x-tex">m_h=|F_h|</annotation></semantics></math>：</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>z</mi><mrow><mi>a</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>=</mo><mfrac><mrow><msubsup><mi>q</mi><mi>a</mi><mi>T</mi></msubsup><msub><mi>k</mi><mrow><mi>i</mi><mo>,</mo><mi>h</mi></mrow></msub></mrow><msqrt><mi>d</mi></msqrt></mfrac><mo>,</mo><mspace width="2.0em"></mspace><mi>i</mi><mo>∈</mo><msub><mi>F</mi><mi>h</mi></msub></mrow><annotation encoding="application/x-tex">z_{a,i}=\frac{q_a^Tk_{i,h}}{\sqrt d},\qquad i\in F_h</annotation></semantics></math></p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mrow><mi>a</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>=</mo><mfrac><mrow><mo>exp</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>z</mi><mrow><mi>a</mi><mo>,</mo><mi>i</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow><mrow><munder><mo>∑</mo><mrow><mi>j</mi><mo>∈</mo><msub><mi>F</mi><mi>h</mi></msub></mrow></munder><mo>exp</mo><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>z</mi><mrow><mi>a</mi><mo>,</mo><mi>j</mi></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow></mrow></mfrac></mrow><annotation encoding="application/x-tex">p_{a,i}=\frac{\exp(z_{a,i})}{\sum_{j\in F_h}\exp(z_{a,j})}</annotation></semantics></math></p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>o</mi><mi>a</mi></msub><mo>=</mo><munder><mo>∑</mo><mrow><mi>i</mi><mo>∈</mo><msub><mi>F</mi><mi>h</mi></msub></mrow></munder><msub><mi>p</mi><mrow><mi>a</mi><mo>,</mo><mi>i</mi></mrow></msub><msub><mi>v</mi><mrow><mi>i</mi><mo>,</mo><mi>h</mi></mrow></msub></mrow><annotation encoding="application/x-tex">o_a=\sum_{i\in F_h}p_{a,i}v_{i,h}</annotation></semantics></math></p>
+<p>这里
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>z</mi><annotation encoding="application/x-tex">z</annotation></semantics></math>
+是标量分数，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math>
+是归一化权重，输出
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>o</mi><mi>a</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mi>d</mi><mo>×</mo><mn>1</mn></mrow></msup></mrow><annotation encoding="application/x-tex">o_a\in\mathbb R^{d\times1}</annotation></semantics></math>。对一组
+Query 头计算，其分数张量为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mo stretchy="true" form="prefix">|</mo><msub><mi>𝒢</mi><mi>h</mi></msub><mo stretchy="true" form="postfix">|</mo></mrow><mo>×</mo><msub><mi>m</mi><mi>h</mi></msub></mrow><annotation encoding="application/x-tex">|\mathcal G_h|\times m_h</annotation></semantics></math>，Softmax
+沿 token
+轴归一化。<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>F</mi><mi>h</mi></msub><annotation encoding="application/x-tex">F_h</annotation></semantics></math>
+可以包含未直接选中的同页有效邻居；物理重排会改变这些邻居。这意味着
+BrowSA <strong>不是严格等价于 dense attention
+的无损加速</strong>。但选中的位置不会因重排丢失，空槽和不可见未来位置仍被屏蔽，因果关系根据原逻辑位置判断。</p>
+<figure>
+<img src="diagrams/browsa-flow.svg"
+alt="从 Prefill 建布局到 Decode 每步读取" />
+<figcaption aria-hidden="true">从 Prefill 建布局到 Decode
+每步读取</figcaption>
+</figure>
+<h2 id="section-6">六、节约的是什么，还有哪些开销？</h2>
+<p>在单层、单 KV 头下，假设有
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>T</mi><annotation encoding="application/x-tex">T</annotation></semantics></math>
+个历史
+token，<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+个结构块，单头维度为
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>d</mi><annotation encoding="application/x-tex">d</annotation></semantics></math>。按论文附录
+A.4 描述：</p>
+<div class="article-table"><table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>阶段</th>
+<th>主要操作和数量级</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Prefill</td>
+<td>仍计算普通完整输入注意力；统计 Key 极值
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>T</mi><mi>d</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(Td)</annotation></semantics></math></td>
+</tr>
+<tr class="even">
+<td>布局建立（一次）</td>
+<td>块两两距离
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>N</mi><mn>2</mn></msup><mi>d</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(N^2d)</annotation></semantics></math>，凝聚聚类
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><msup><mi>N</mi><mn>2</mn></msup><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(N^2)</annotation></semantics></math>
+时间与空间，另有 KV 实体拷贝</td>
+</tr>
+<tr class="odd">
+<td>Decode 每步筛选</td>
+<td>全层按 KV 头遍历
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+个摘要，评分
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mrow><mo stretchy="true" form="prefix">(</mo><mi>N</mi><msub><mi>H</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub><mi>d</mi><mo stretchy="true" form="postfix">)</mo></mrow></mrow><annotation encoding="application/x-tex">O(NH_{KV}d)</annotation></semantics></math>，另有排名、预算接纳、映射和去重</td>
+</tr>
+<tr class="even">
+<td>Decode 主注意力</td>
+<td>每头只读取所选页中的有效 token，对
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>m</mi><mi>h</mi></msub><annotation encoding="application/x-tex">m_h</annotation></semantics></math>
+个位置计算</td>
+</tr>
+<tr class="odd">
+<td>持久 KV 容量</td>
+<td>各原始位置 K/V 完整保存，外加每块两个
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>d</mi><annotation encoding="application/x-tex">d</annotation></semantics></math>
+维摘要和映射表</td>
+</tr>
+</tbody>
+</table></div>
+<p>布局的二次开销按块数而非 token
+数计，但块太多时仍可能昂贵；短输出可能无法摊薄开销。论文在一个 32
+请求、页长 64 的实验中报告布局额外约 29 ms、每输出 token 节约约
+0.45–0.70 ms，约需 40–63 个输出 token 才抵偿（不同设置另行测量）。</p>
+<p>对等精度的 K/V，令每元素占
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>b</mi><annotation encoding="application/x-tex">b</annotation></semantics></math>
+字节，则每层所有历史缓存约
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2</mn><mi>T</mi><msub><mi>H</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub><mi>d</mi><mi>b</mi></mrow><annotation encoding="application/x-tex">2TH_{KV}db</annotation></semantics></math>
+字节；每步实际读取流量还取决于每个头访问的页数和内核的复用。示意
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>T</mi><mo>=</mo><mn>8192</mn><mo>,</mo><msub><mi>H</mi><mrow><mi>K</mi><mi>V</mi></mrow></msub><mo>=</mo><mn>8</mn><mo>,</mo><mi>d</mi><mo>=</mo><mn>128</mn><mo>,</mo><mi>b</mi><mo>=</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">T=8192,H_{KV}=8,d=128,b=2</annotation></semantics></math>（BF16，Brain
+Floating Point 16-bit），约 32 MiB/层。若实际读取 12.5%
+的页，提示词部分理想读取约 4 MiB/层/步（未计摘要和新生成
+KV），<strong>32 MiB 的持久缓存并未变成 4 MiB</strong>。</p>
+<p>与 <a href="prefix.html">Prefix
+Cache</a>（前缀缓存）兼容的关键是布局可复用：若把整个 prompt
+一起聚类，追加内容可能打乱原来共享前缀的页布局；按完整系统说明、DOM
+等独立段分别排布，则段内容完全相同时，可复用该段。论文讨论这种方案，但其性能实验关闭了前缀缓存以单独衡量
+BrowSA，实际多轮复用效果仍需测试。</p>
+<h2 id="section-7">七、实测表现与适用边界</h2>
+<p>原论文（2026-12-30，arXiv:2612.47797v1）在单张 NVIDIA B200、Qwen3-32B
+上进行网页任务和服务性能测试；选择比例是页预算（固定 token 比例的
+packing 消融除外）。成功率采用
+Pass@3，即同一任务运行三次，任意一次成功就记作成功。</p>
+<div class="article-table"><table>
+<colgroup>
+<col style="width: 21%" />
+<col style="width: 28%" />
+<col style="width: 28%" />
+<col style="width: 21%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>测试</th>
+<th style="text-align: right;">Dense（全量注意力）</th>
+<th style="text-align: right;">BrowSA</th>
+<th>测试条件</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>WebVoyager 任务成功率</td>
+<td style="text-align: right;">46.2%</td>
+<td style="text-align: right;">50.7%</td>
+<td>643 项，页长 64，12.5% 选择比例</td>
+</tr>
+<tr class="even">
+<td>GAIA 网页子集</td>
+<td style="text-align: right;">37.8%</td>
+<td style="text-align: right;">44.4%</td>
+<td>90 项，页长 32，6.25% 选择比例</td>
+</tr>
+<tr class="odd">
+<td>Decode 注意力含评分/选择</td>
+<td style="text-align: right;">14.4 ms</td>
+<td style="text-align: right;">4.6 ms</td>
+<td>10.7K prompt，6.25%；约减少 68%</td>
+</tr>
+<tr class="even">
+<td>TPOT（Time Per Output Token，每输出 token 耗时）</td>
+<td style="text-align: right;">33.02 ms</td>
+<td style="text-align: right;">18.26 ms</td>
+<td>录制请求回放，对齐稀疏方法实际访问 token 数；Dense 全量</td>
+</tr>
+<tr class="odd">
+<td>请求端到端</td>
+<td style="text-align: right;">35.48 s</td>
+<td style="text-align: right;">17.07 s</td>
+<td>25K 输入、单请求推理模式，完整输出回放（附录 A.9）</td>
+</tr>
+</tbody>
+</table></div>
+<p>选定 token 比例的独立布局消融中，仅改变物理排布，实际读取页数下降约
+10.1–12.1%，纯注意力耗时下降约
+9.3–14.1%。反过来，当页读取预算固定，重排主要让同等页数容纳更多有用内容，从而提升任务成功率；这不是额外的同比速度提升。论文报告固定页预算下启用
+packing 相比禁用的 TPOT 差异至多 0.36 ms，TTFT（Time To First Token，首
+token 延迟）有所增加。</p>
+<p>这些数字不是对整套网页
+Agent（含浏览器操作、网页响应、外部工具、规划等）的实时延迟承诺；也不代表可以保证输出与
+Dense
+一致或所有任务都更准确。它尤其适合长结构化输入、多轮网页操作。纯连续散文、极短生成、极强前缀命中或必须精确重现
+dense 输出的工作负载，需要重新评估。</p>
+<h2 id="section-8">八、与其它稀疏和缓存技术的区别</h2>
+<div class="article-table"><table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>技术</th>
+<th>主要机制</th>
+<th>需要模型训练配合？</th>
+<th>核心减少对象</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a href="dsa.html">DSA</a></td>
+<td>学习轻量索引器，选历史 token</td>
+<td>是</td>
+<td>主注意力读量及计算</td>
+</tr>
+<tr class="even">
+<td><a href="msa.html">MSA</a></td>
+<td>各 GQA 组选择固定历史块</td>
+<td>是</td>
+<td>主注意力读量及计算</td>
+</tr>
+<tr class="odd">
+<td>BrowSA</td>
+<td>从语义边界划块、Key 极值校准、重排物理页</td>
+<td>不需要新增训练</td>
+<td>Decode 页访问量或固定页数下的有效内容</td>
+</tr>
+<tr class="even">
+<td><a href="paged.html">PagedAttention</a></td>
+<td>逻辑到物理页管理</td>
+<td>否</td>
+<td>分配碎片等管理开销，不自动稀疏化</td>
+</tr>
+<tr class="odd">
+<td><a href="swa.html">SWA</a></td>
+<td>仅固定近端窗口</td>
+<td>视模型结构而定</td>
+<td>每步可见历史范围</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>记忆点：</strong> BrowSA 选择的是语义块，被 GPU
+获取的是物理页；把可能一起被选择的数据聚到附近，让同一份缓存花更少的带宽服务当前
+Query。</p>
+<h2 id="section-9">原始资料</h2>
+<ul>
+<li><a href="https://arxiv.org/abs/2612.47797v1">BrowSA: Semantic Aware
+Sparse Attention for Web Agents with KV cache
+packing（2026-12-30），arXiv:2612.47797v1</a></li>
+<li><a href="https://arxiv.org/html/2612.47797v1">全文：算法 §3、实验
+§4、附录 A.3–A.5 与 A.9</a></li>
+<li><a href="https://arxiv.org/abs/2406.10774">Quest: Query-Aware
+Sparsity for Efficient Long-Context LLM Inference</a></li>
+<li><a href="https://arxiv.org/abs/2309.06180">PagedAttention</a></li>
+</ul>
+</article><nav class="article-nav" aria-label="相邻词条"><a href="msa2.html"><small>上一篇</small>MSA2 · MiniMax 稀疏注意力 2</a><a href="swa.html"><small>下一篇</small>SWA · 滑动窗口注意力</a></nav><footer>技术手册 · 2027-01-01 · 图示为解释性简化，公式估算不代表实测性能。<a href="index.html"> 返回速查首页</a></footer></main></div><a class="top" href="#top">回到顶部</a></body></html>
