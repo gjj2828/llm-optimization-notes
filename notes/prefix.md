@@ -56,6 +56,8 @@ $$\sum_{j=1}^{S}(P+j)=PS+\frac{S(S+1)}{2}$$
 
 **记忆点：** Prefix Cache 是“同一份前缀不再计算两次”，不是“后缀不再需要前缀”。
 
+[BrowSA](browsa.md) 对 KV 物理重排提出按完整 prompt 段独立聚类，避免后缀改变时打乱可复用前缀的页布局；论文实测关闭前缀缓存。
+
 ## 原始资料
 
 - [SGLang: Efficient Execution of Structured Language Model Programs](https://arxiv.org/abs/2312.07104)

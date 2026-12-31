@@ -82,6 +82,8 @@ KL（Kullback-Leibler divergence）衡量两个概率分布的差异：$D_{\math
 
 **速记：MSA = GQA + 每组独立的轻量块索引 + 块内真实注意力。** 下一代 MSA2 强调进一步压低 KV 的实际字节数以及让索引和存储访问与计算并行。
 
+[BrowSA](browsa.md) 也按 GQA 组选块，但采用输入语义结构与物理 KV 页重排，不需要训练专门的索引器。
+
 ## 八、原始资料
 
 - [MiniMax Sparse Attention，2026 年 6 月](https://arxiv.org/abs/2606.13392)，重点看 §3、§4 和 §5。

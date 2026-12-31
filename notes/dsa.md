@@ -68,6 +68,8 @@ SWA 只看固定的最近窗口，不需要模型预测位置；DSA 可从整段
 
 **记忆点：** DSA 是“两阶段检索 + 精确主注意力”，在模型内部学习选择，最容易混淆的是主注意力复杂度与索引器复杂度。
 
+[BrowSA](browsa.md) 则针对网页 Agent 使用已有 Key 与语义边界筛选不等长块、重排物理页，不需要新增训练；保留原 KV。
+
 ## 原始资料
 
 - [DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models，§2.1](https://arxiv.org/abs/2512.02556)

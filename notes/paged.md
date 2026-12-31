@@ -50,6 +50,8 @@ Continuous Batching 允许每个 decode iteration 重新组合未完成请求与
 
 **记忆点：** PagedAttention 解决“KV 该放在哪、如何共享和回收”，不是“KV 本身存多小”。
 
+[BrowSA](browsa.md) 在分页布局上进一步根据语义块相似性排列 KV，让逻辑上一起选中的块尽量共享物理页。
+
 ## 原始资料
 
 - [Efficient Memory Management for Large Language Model Serving with PagedAttention（2023）](https://arxiv.org/abs/2309.06180)

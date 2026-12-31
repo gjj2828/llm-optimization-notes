@@ -469,4 +469,69 @@ o.box(32,281,332,59,['Fold：只重放 A/B/C','10 + 2 + 3 + 1 = 16'],GREEN)
 o.text(250,379,'无需把错误 D 写进长期状态',17,MUT)
 o.done()
 
+
+# BrowSA: semantic boundaries, calibrated envelopes, physical pages and decode
+o=SVG('browsa-chunks','逻辑分块：控件不应被固定页截断',345,500)
+o.text(250,62,'示意网页 DOM 与对应 token 数',17,MUT,True)
+o.box(25,77,450,76,['表单','输入框 A(6) · 按钮 B(4) · 说明 C(6)'],BLUE)
+o.text(26,183,'每页固定 8 token：按钮 B 跨页',17,INK,True,'start')
+colors=[BLUE,GREEN,GREY,GOLD,BLUE]
+def brow_slots(order,lengths,x0,y0):
+ pos=0
+ for k in order:
+  for i in range(lengths[k]):
+   xx=x0+(pos%8)*18+(pos//8)*153
+   o.block(xx,y0,17,30,'',colors[k])
+   if i==0:o.text(xx+9,y0+20,'ABCDE'[k],13,INK,True)
+   pos+=1
+ for page in range(3):
+  x=x0+page*153
+  o.s.append(f'<rect x="{x-2}" y="{y0-2}" width="147" height="34" rx="3" stroke="{MUT}" stroke-width="1.4" fill="none"/>')
+brow_slots([0,1,2,3,4],[6,4,6,4,4],22,197)
+o.text(250,254,'语义选择：B 作为一个完整块',18,INK,True)
+x=22
+for k,l in enumerate([6,4,6,4,4]):
+ w=18*l
+ o.block(x,269,w-2,38,'ABCDE'[k]+f'({l})',colors[k]);x+=w+3
+o.text(250,331,'边界在逻辑序列上确定，物理页另行布局',15,MUT)
+o.done()
+o=SVG('browsa-score','评分：中心不变，只修正宽度',387,500)
+o.text(250,63,'简化算例：A=2，alpha=1',15,MUT,True)
+for row,(name,c,w,k) in enumerate([('短块 A (2 token)',3,1,1),('长块 B (8 token)',2,4,0.25)]):
+ y=91+row*130
+ o.text(32,y,name,17,INK,True,'start')
+ o.text(32,y+30,'原始',15,MUT,False,'start')
+ o.block(100,y+13,c*42,27,str(c),BLUE)
+ o.block(100+c*42,y+13,w*42,27,str(w),GOLD)
+ o.text(112+(c+w)*42,y+31,f'= {c+w}',15,INK,True,'start')
+ o.text(32,y+69,'校准',15,MUT,False,'start')
+ o.block(100,y+52,c*42,27,str(c),BLUE)
+ o.block(100+c*42,y+52,w*k*42,27,str(int(w*k)),GOLD)
+ o.text(112+(c+w*k)*42,y+70,f'= {c+w*k:g}',15,TEAL,True,'start')
+o.block(90,344,25,20,'',BLUE);o.text(120,359,'带符号中心 c',15,MUT,False,'start')
+o.block(280,344,25,20,'',GOLD);o.text(310,359,'修正宽度 w',15,MUT,False,'start')
+o.done()
+o=SVG('browsa-packing','物理重排：选 B、E 所需的页',319,500)
+colors=[GREY,GREEN,BLUE,GREY,GREEN]
+for y,order,label,selected in [(105,[0,1,2,3,4],'自然顺序：读 3 页',{0,1,2}),(220,[1,4,0,2,3],'重排：只读 1 页',{0})]:
+ o.text(25,y-24,label,19,INK,True,'start')
+ brow_slots(order,[6,4,6,4,4],22,y)
+ for p in range(3):
+  x=20+p*153;o.text(x+73,y+53,f'页 {p}'+(' · 读' if p in selected else ' · 跳过'),15,TEAL if p in selected else MUT,p in selected)
+o.text(250,301,'始终存 24 token / 3 页；绿色是被选块',15,MUT)
+o.done()
+o=SVG('browsa-flow','BrowSA：一次建立布局，每步选择',500,500)
+o.box(48,54,404,54,['解析 prompt：语义块'],BLUE)
+o.line(250,110,250,126)
+o.box(48,129,404,57,['普通 Prefill：缓存原始 K/V'],BLUE)
+o.line(250,188,250,204)
+o.box(48,207,404,62,['极值摘要与距离聚类','重排物理页 · 保存逻辑映射'],GOLD)
+o.line(250,271,250,293)
+o.box(48,296,404,56,['Decode：按 KV 头计算校准分数'],GREEN)
+o.line(250,354,250,371)
+o.box(48,374,404,57,['预算内选块 → 去重页号','原 Query 对有效位置算注意力'],GREEN)
+o.path('M452 403 L477 403 L477 325 L455 325',True,TEAL)
+o.text(250,472,'生成的新 KV 追加，原 prompt 布局不重排',15,MUT)
+o.done()
+
 print('SVG diagrams:',len(list(D.glob('*.svg'))))
