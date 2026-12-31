@@ -55,6 +55,8 @@ $P$ 是参数个数（例如 70B 指 $70\times10^9$ 个），bit 为一个参数
 
 **记忆点：** 先问量化的是 W、A 还是 KV，再问码本、分组尺度、kernel 和硬件是否匹配。
 
+[GGUFlash](gguflash.md) 展示了 GGUF 量化模型如何结合 INT8 Tensor Core 权重重排与推测解码。
+
 ## 原始资料
 
 - [AWQ: Activation-aware Weight Quantization](https://arxiv.org/abs/2306.00978)

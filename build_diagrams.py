@@ -388,4 +388,85 @@ for p in range(2):
 o.text(250,322,'每个格子含一块的全部 token；C 为最新完成块',15,MUT)
 o.done()
 
+
+# DFlash: distinguish the sequential draft from parallel masked positions
+o=SVG('dflash-draft','草稿生成：串行与块并行',410,500)
+o.text(250,62,'普通自回归草稿：每一步依赖前一步',17,INK,True)
+for i,t in enumerate(['A','B','C','D']):
+ x=32+i*119
+ o.box(x,83,80,47,t,BLUE if i==0 else GOLD)
+ if i<3:o.line(x+82,107,x+115,107)
+o.text(250,156,'3 个候选需要 3 次草稿前向',16,MUT)
+o.text(250,193,'DFlash：一个锚点 + 三个掩码',17,INK,True)
+for i,t in enumerate(['A','MASK','MASK','MASK']):
+ x=32+i*119
+ o.box(x,213,80,42,t,BLUE if i==0 else GREY)
+ o.line(x+40,255,x+40,280)
+o.box(32,281,437,48,'草稿一次并行前向',GREEN)
+for i,t in enumerate(['B','C','D']):
+ x=151+i*119
+ o.line(x+40,329,x+40,350)
+ o.box(x,351,80,37,t,GOLD)
+o.done()
+# DFlash context injection into every draft layer
+o=SVG('dflash-injection','目标层特征注入草稿的每一层',430,500)
+for i,t in enumerate(['浅层','中层','深层']):
+ x=42+i*153
+ o.box(x,55,110,43,t,BLUE);o.path(f'M{x+55} 98 V115 H250',False)
+o.line(250,115,250,135)
+o.box(98,137,304,51,['拼接 + 投影','历史特征 F'],GREEN)
+o.line(250,188,250,205,False)
+o.path('M250 205 H85 V365',False,TEAL)
+for i in range(3):
+ y=220+i*64
+ o.box(209,y,255,48,f'草稿层 {i+1}：块注意力',BLUE)
+ o.line(85,y+24,206,y+24,True,TEAL)
+ o.text(144,y+16,'K/V',15,TEAL,True)
+ if i<2:o.line(336,y+48,336,y+62)
+o.text(250,411,'历史投影可缓存；每层有独立 K/V',16,MUT)
+o.done()
+# GGUFlash: one cycle and one pending anchor
+o=SVG('gguflash-cycle','GGUFlash：一次验证与提交',404,500)
+o.box(32,55,436,48,'草稿：后缀匹配或 DFlash',BLUE)
+o.line(250,104,250,126)
+for i,t in enumerate(['A 锚点','B','C','D']):
+ x=32+i*112
+ o.box(x,128,100,44,t,BLUE if i==0 else GOLD)
+o.line(250,173,250,193)
+o.box(32,195,436,54,'目标模型：因果块验证',GREEN)
+o.line(250,249,250,271)
+for i,(t,c) in enumerate([('B',GREEN),('C',GREEN),('E',GOLD)]):
+ o.box(79+i*119,273,104,45,t,c)
+o.text(250,342,'D 被拒绝，目标输出 E',17,INK,True)
+o.text(250,370,'已提交状态：A、B、C',16,MUT)
+o.text(250,392,'E 是下一轮尚未处理的锚点',16,MUT)
+o.done()
+# Weight traffic
+o=SVG('gguflash-weights','权重读取：按轮摊薄',380,500)
+o.text(250,61,'普通 decode：每个 token 一次权重读',17,INK,True)
+for i in range(3):
+ x=32+i*153
+ o.box(x,76,130,48,'读 W',GOLD);o.line(x+65,124,x+65,145)
+ o.box(x,147,130,39,f'token {i+1}',BLUE)
+o.text(250,220,'块验证：同一权重分块被多行复用',17,INK,True)
+o.box(99,237,302,48,'读 W（共享）',GOLD)
+for i in range(3):
+ x=32+i*153
+ o.line(250,285,x+65,314)
+ o.box(x,316,130,39,f'候选行 {i+1}',GREEN)
+o.done()
+# Tape-and-fold toy scalar state
+o=SVG('gguflash-rollback','Tape-and-fold：只提交有效前缀',398,500)
+o.box(130,55,240,51,'已提交状态 S = 10',BLUE)
+o.line(250,107,250,130)
+o.text(250,148,'验证期间记录增量（标量类比）',17,MUT)
+for i,(t,c) in enumerate([('A: +2',GREEN),('B: +3',GREEN),('C: +1',GREEN),('D: +5',GOLD)]):
+ o.box(30+i*115,166,105,47,t,c)
+o.text(428,236,'拒绝',17,ORANGE,True)
+o.line(83,213,83,256,False);o.line(198,213,198,256,False);o.line(313,213,313,256,False)
+o.path('M83 256 H313',False,TEAL);o.line(198,256,198,279)
+o.box(32,281,332,59,['Fold：只重放 A/B/C','10 + 2 + 3 + 1 = 16'],GREEN)
+o.text(250,379,'无需把错误 D 写进长期状态',17,MUT)
+o.done()
+
 print('SVG diagrams:',len(list(D.glob('*.svg'))))

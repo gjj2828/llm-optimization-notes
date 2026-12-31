@@ -55,6 +55,9 @@ TPS 是 Tokens Per Second，单位 token/s，分母用秒。$T_{\mathrm{draft}}$
 
 这些方法都试图减少大模型串行步骤，但不是同义词。
 
+- [DFlash / DFlash 2](dflash.md)：将草稿生成本身改为块并行预测，目标模型验证规则不变。
+- [GGUFlash](gguflash.md)：面向 GGUF 的执行引擎，优化多候选验证和循环状态回滚。
+
 ## 六、什么时候收益有限？
 
 接受率取决于模型、语言、任务、采样策略，难预测的输出会降低收益。目标验证 batch 可能与其它请求争用算力，高并发时 baseline 已高效，投机不一定提升系统总吞吐。还要处理 accepted token 的 KV commit 与 rejected token 回滚。
