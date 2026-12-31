@@ -338,4 +338,54 @@ o.box(26,177,708,73,['同一 GPU 的共享 LRU 池','命中 → 热端；缺失 
 o.text(380,279,'缓存空间可跨层与请求分配，KV 本身仍按真实层与序列区分。',16,MUT)
 o.done()
 
+
+# LastKV: token-axis chunks, full stack completion, shared history
+o=SVG('lastkv-chunks','LastKV：沿 token 序列分块',342,500)
+for i,name in enumerate(['A 块','B 块','C 块']):
+ x=25+i*155
+ o.text(x+70,65,name,20,INK,True)
+ for j in range(4):o.block(x+j*35,78,32,32,str(i*4+j+1),[BLUE,BLUE,GOLD][i])
+ for k in range(4):
+  y=138+k*42
+  o.block(x+9,y,122,32,f'第 {k+1} 层',[BLUE,BLUE,BLUE,GREEN][k])
+  if k:o.line(x+70,y-8,x+70,y-1)
+ if i<2:o.path(f'M{x+131} 280 L{x+142} 280 L{x+142} 154 L{x+152} 154',True,TEAL)
+o.text(250,324,'前块完成全部层，后块才读取其末层 KV',16,MUT)
+o.done()
+# Side-by-side comparisons as two vertical panels, readable on phones
+o=SVG('lastkv-sharing','历史 KV：逐层独立 vs 末层共享',626,500)
+for panel in range(2):
+ y0=55+panel*283
+ o.text(250,y0+17,['普通 Transformer','LastKV（忽略上一块混合）'][panel],20,INK,True)
+ o.text(116,y0+49,'A/B 历史',17,MUT)
+ o.text(370,y0+49,'C 当前块',17,MUT)
+ for j in range(4):
+  y=y0+62+j*46
+  if panel==0:
+   o.block(35,y,162,36,f'第 {j+1} 层 KV',BLUE)
+   o.line(200,y+18,286,y+18)
+  o.block(289,y,173,36,f'第 {j+1} 层 Q/K/V',GREEN)
+ if panel==1:
+  o.box(35,y0+110,162,66,['共享历史','第 4 层 KV'],GOLD)
+  for j in range(4):
+   yy=y0+80+j*46
+   o.line(200,y0+143,286,yy,True,TEAL)
+ o.text(250,y0+257,['历史有 4 份，按层读取','历史只有 1 份，各层共同读取'][panel],17,MUT)
+o.done()
+# At a completed boundary, preceding chunks shared, most recent retains all
+o=SVG('lastkv-cache','完成 3 个块后的常驻缓存',342,500)
+for p in range(2):
+ x=28+p*244
+ o.text(x+104,68,['普通模型','LastKV'][p],20,INK,True)
+ for j in range(3):o.text(x+48+j*60,100,['A','B','C'][j],17,MUT,True)
+ for i in range(4):
+  y=112+i*36
+  o.text(x-8,y+22,f'L{i+1}',14,MUT)
+  for j in range(3):
+   kept=p==0 or j==2 or i==3
+   o.block(x+20+j*60,y,56,30,'KV' if kept else '',(GOLD if i==3 and p else BLUE) if kept else '#f6fafb',BORDER)
+ o.text(x+104,284,['12 份层块','6 份层块'][p],20,TEAL,True)
+o.text(250,322,'每个格子含一块的全部 token；C 为最新完成块',15,MUT)
+o.done()
+
 print('SVG diagrams:',len(list(D.glob('*.svg'))))

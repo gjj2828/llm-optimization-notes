@@ -97,6 +97,9 @@ TPOT（Time Per Output Token）是生成每个 token 的时间。这些是多请
 
 **速记：MFlashKV = 稀疏注意力真正的提前选块 + 4 KiB 页 + HBM 全局热缓存 + GPU 驱动异步 SSD I/O。**
 
+
+[LastKV](lastkv.md) 同样面向长上下文，但它改变的是模型历史 KV 的层间共享，而非把不同层的原始 KV 放在更便宜的存储上。
+
 ## 九、原始资料
 
 - [MFlashKV 论文，2026 年 12 月](https://arxiv.org/abs/2612.09588)，§4–§8 讲述流程、调度窗口、缓存与实测。

@@ -847,6 +847,9 @@ NVIDIA 的 TensorRT-LLM 文档也明确指出，CSA2 是 DeepSeek-V4.1 的模型
 ---
 
 
+
+[LastKV](lastkv.md) 则在较早的完整块上仅保留末层 KV，使用全历史注意力而非 CSA2 的压缩稀疏 Top-K。
+
 ## 参考资料
 
 - [DeepSeek-V4.1-Flash 官方报告，第 2.3 节](https://arxiv.org/html/2609.19969v1#S2.SS3)
